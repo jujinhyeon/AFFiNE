@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { mock } from 'node:test';
 
 import test from 'ava';
-import { applyUpdate, Doc as YDoc } from 'yjs';
+import {
+  applyUpdate,
+  Doc as YDoc,
+  encodeStateAsUpdate,
+  encodeStateVector,
+} from 'yjs';
 
 import { createModule } from '../../../__tests__/create-module';
 import { Mockers } from '../../../__tests__/mocks';
@@ -308,4 +313,60 @@ test('should read markdown return null when doc not exists', async t => {
   );
   t.is(result, null);
   t.is(await docReader.getDocCanvas(workspace.id, randomUUID()), null);
+});
+
+test('conditional writes serialize with each other and browser document updates', async t => {
+  const workspace = await module.create(Mockers.Workspace, { owner: user });
+  const docId = randomUUID();
+  const document = new YDoc();
+  document.getText('body').insert(0, 'original');
+  await adapter.pushDocUpdates(workspace.id, docId, [
+    encodeStateAsUpdate(document),
+  ]);
+  const original = (await adapter.getDoc(workspace.id, docId))!;
+
+  const write = (text: string, timestamp: number) =>
+    adapter.pushDocUpdateAtRevision(
+      workspace.id,
+      docId,
+      String(timestamp),
+      current => {
+        const next = new YDoc();
+        applyUpdate(next, current);
+        const state = encodeStateVector(next);
+        next.getText('body').insert(0, text);
+        return encodeStateAsUpdate(next, state);
+      }
+    );
+
+  const results = await Promise.all([
+    write('first', original.timestamp),
+    write('second', original.timestamp),
+  ]);
+  t.is(results.filter(result => result.success).length, 1);
+  const changed = (await adapter.getDoc(workspace.id, docId))!;
+  t.true(changed.timestamp > original.timestamp);
+  t.deepEqual(
+    results.find(result => !result.success),
+    {
+      success: false,
+      currentRevision: String(changed.timestamp),
+    }
+  );
+
+  const browser = new YDoc();
+  applyUpdate(browser, changed.bin);
+  const state = encodeStateVector(browser);
+  browser.getText('body').insert(0, 'browser');
+  const timestamp = await adapter.pushDocUpdates(workspace.id, docId, [
+    encodeStateAsUpdate(browser, state),
+  ]);
+  t.deepEqual(await write('stale', changed.timestamp), {
+    success: false,
+    currentRevision: String(timestamp),
+  });
+  const persisted = (await adapter.getDoc(workspace.id, docId))!;
+  const result = new YDoc();
+  applyUpdate(result, persisted.bin);
+  t.regex(result.getText('body').toString(), /^browser(first|second)original$/);
 });

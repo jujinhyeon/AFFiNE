@@ -93,6 +93,29 @@ export class DocModel extends BaseModel {
     };
   }
 
+  @Transactional()
+  async withWriteLock<T>(
+    workspaceId: string,
+    docId: string,
+    write: () => Promise<T>
+  ): Promise<T> {
+    const key = JSON.stringify([workspaceId, docId]);
+    await this.db.$queryRaw`
+      SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))
+    `;
+    return await write();
+  }
+
+  async latestWriteTimestamp(workspaceId: string, docId: string) {
+    const [row] = await this.db.$queryRaw<{ latest: Date | null }[]>`
+      SELECT GREATEST(
+        (SELECT updated_at FROM snapshots WHERE workspace_id = ${workspaceId} AND guid = ${docId}),
+        (SELECT MAX(created_at) FROM updates WHERE workspace_id = ${workspaceId} AND guid = ${docId})
+      ) AS latest
+    `;
+    return row.latest?.getTime();
+  }
+
   async createUpdates(updates: Doc[]) {
     return await this.db.update.createMany({
       data: updates.map(r => this.docRecordToUpdate(r)),

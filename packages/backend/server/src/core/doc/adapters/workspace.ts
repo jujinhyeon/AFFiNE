@@ -64,54 +64,24 @@ export class PgWorkspaceDocStorageAdapter extends DocStorageAdapter {
     updates = await this.filterValidDocUpdates(workspaceId, docId, updates);
     if (!updates.length) return 0;
 
-    const isNewDoc = !(await this.models.doc.exists(workspaceId, docId));
-
-    let pendings = updates;
-    let done = 0;
-    let timestamp = Date.now();
     try {
-      await retryable(async () => {
-        if (done !== 0) {
-          pendings = pendings.slice(done);
-        }
-
-        let turn = 0;
-        const batchCount = 10;
-        for (const batch of chunk(pendings, batchCount)) {
-          const now = Date.now();
-          await this.models.doc.createUpdates(
-            batch.map((update, i) => {
-              const subSeq = turn * batchCount + i + 1;
-              const createdAt = now + subSeq;
-              timestamp = Math.max(timestamp, createdAt);
-
-              return {
-                spaceId: workspaceId,
-                docId,
-                blob: Buffer.from(update),
-                timestamp: createdAt,
-                editorId,
-              };
-            })
+      const { timestamp, isNewDoc } = await retryable(() =>
+        this.models.doc.withWriteLock(workspaceId, docId, async () => {
+          const latest = await this.models.doc.latestWriteTimestamp(
+            workspaceId,
+            docId
           );
-          await this.queue.add(
-            'doc.mergePendingDocUpdates',
-            {
-              workspaceId,
-              docId,
-            },
-            {
-              // keep it simple to let all update merged in one job
-              jobId: `doc:merge-pending-updates:${workspaceId}:${docId}`,
-              delay: 5 * 1000 /* 5s */,
-              priority: 100,
-            }
+          const timestamp = await this.insertUpdates(
+            workspaceId,
+            docId,
+            updates,
+            latest,
+            editorId
           );
-          turn++;
-          done += batch.length;
-        }
-      });
-
+          return { timestamp, isNewDoc: latest === undefined };
+        })
+      );
+      await this.scheduleCompaction(workspaceId, docId);
       if (isNewDoc) {
         this.event.emitDetached('doc.created', {
           workspaceId,
@@ -119,12 +89,109 @@ export class PgWorkspaceDocStorageAdapter extends DocStorageAdapter {
           editor: editorId,
         });
       }
-    } catch (e) {
-      this.logger.error('Failed to insert doc updates', e);
+      return timestamp;
+    } catch (error) {
+      this.logger.error('Failed to insert doc updates', error);
       metrics.doc.counter('doc_update_insert_failed').add(1);
       throw new FailedToSaveUpdates();
     }
+  }
+
+  async pushDocUpdateAtRevision(
+    workspaceId: string,
+    docId: string,
+    revision: string,
+    buildUpdate: (current: Uint8Array) => Uint8Array,
+    editorId?: string
+  ) {
+    await using lock = await this.lockDocForUpdate(workspaceId, docId);
+    const result = await this.models.doc.withWriteLock(
+      workspaceId,
+      docId,
+      async () => {
+        const latest = await this.models.doc.latestWriteTimestamp(
+          workspaceId,
+          docId
+        );
+        if (latest === undefined) {
+          throw new DocNotFound({ spaceId: workspaceId, docId });
+        }
+        if (revision !== String(latest)) {
+          return { success: false as const, currentRevision: String(latest) };
+        }
+
+        const current = await this.getDocWhileLocked(workspaceId, docId);
+        if (!current || current.timestamp !== latest) {
+          return { success: false as const, currentRevision: String(latest) };
+        }
+        const update = buildUpdate(current.bin);
+        if (this.isEmptyBin(update)) {
+          return { success: true as const, timestamp: latest, update: null };
+        }
+        const [valid] = await this.filterValidDocUpdates(workspaceId, docId, [
+          update,
+        ]);
+        if (!valid) {
+          throw new FailedToSaveUpdates();
+        }
+
+        const timestamp = await this.insertUpdates(
+          workspaceId,
+          docId,
+          [update],
+          latest,
+          editorId
+        );
+        return { success: true as const, timestamp, update };
+      }
+    );
+    if (result.success && result.update) {
+      await this.scheduleCompaction(workspaceId, docId);
+    }
+    return result;
+  }
+
+  private async insertUpdates(
+    workspaceId: string,
+    docId: string,
+    updates: Uint8Array[],
+    latest: number | undefined,
+    editorId?: string
+  ) {
+    let timestamp = Math.max(Date.now(), latest ?? 0);
+    for (const batch of chunk(updates, 10)) {
+      await this.models.doc.createUpdates(
+        batch.map(update => ({
+          spaceId: workspaceId,
+          docId,
+          blob: Buffer.from(update),
+          timestamp: ++timestamp,
+          editorId,
+        }))
+      );
+    }
     return timestamp;
+  }
+
+  private async scheduleCompaction(workspaceId: string, docId: string) {
+    try {
+      await retryable(() =>
+        this.queue.add(
+          'doc.mergePendingDocUpdates',
+          { workspaceId, docId },
+          {
+            jobId: `doc:merge-pending-updates:${workspaceId}:${docId}`,
+            delay: 5000,
+            priority: 100,
+          }
+        )
+      );
+    } catch (error) {
+      this.logger.error(
+        'Failed to schedule compaction of saved updates',
+        error
+      );
+    }
   }
 
   protected async getDocUpdates(workspaceId: string, docId: string) {

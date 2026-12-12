@@ -129,6 +129,13 @@ export abstract class DocStorageAdapter extends Connection {
   async getDoc(spaceId: string, docId: string): Promise<DocRecord | null> {
     await using _lock = await this.lockDocForUpdate(spaceId, docId);
 
+    return await this.getDocWhileLocked(spaceId, docId);
+  }
+
+  protected async getDocWhileLocked(
+    spaceId: string,
+    docId: string
+  ): Promise<DocRecord | null> {
     const snapshot = await this.getDocSnapshot(spaceId, docId);
     const updates = await this.getDocUpdates(spaceId, docId);
 
