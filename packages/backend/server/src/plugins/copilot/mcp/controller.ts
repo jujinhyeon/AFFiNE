@@ -1,7 +1,5 @@
 import {
-  BadRequestException,
   Controller,
-  ForbiddenException,
   Delete,
   Get,
   HttpCode,
@@ -18,7 +16,12 @@ import {
 import { McpAccessMode } from '@prisma/client';
 import type { Request, Response } from 'express';
 
-import { ActionForbidden, Throttle } from '../../../base';
+import {
+  AccessDenied,
+  ActionForbidden,
+  BlobInvalid,
+  Throttle,
+} from '../../../base';
 import { Public } from '../../../core/auth';
 import { extractTokenFromHeader } from '../../../core/auth/input';
 import { CopilotEnabled } from '../feature';
@@ -81,15 +84,20 @@ export class WorkspaceMcpController {
     @Req() req: RawBodyRequest<Request>,
     @Param('workspaceId') workspaceId: string
   ) {
-    if (!requiresMcpWriteRevision()) throw new ForbiddenException();
+    if (!requiresMcpWriteRevision()) throw new ActionForbidden();
     const token = extractTokenFromHeader(req.get('authorization') ?? '') ?? '';
-    const credential = await this.credentials.authenticate(token, workspaceId);
+    const credential = await this.credentials
+      .authenticate(token, workspaceId)
+      .catch(error => {
+        if (error instanceof HttpException) throw new AccessDenied();
+        throw error;
+      });
     if (credential.accessMode !== McpAccessMode.READ_WRITE) {
-      throw new ForbiddenException();
+      throw new ActionForbidden();
     }
     const ticket = req.get('x-affine-upload-ticket');
     if (!ticket || !Buffer.isBuffer(req.rawBody)) {
-      throw new BadRequestException('Missing upload ticket or raw file bytes');
+      throw new BlobInvalid('Missing upload ticket or raw file bytes');
     }
     return this.uploads.complete(credential, ticket, req.rawBody);
   }

@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 
-import { CryptoHelper, URLHelper } from '../../../base';
+import {
+  ActionForbidden,
+  BlobInvalid,
+  CryptoHelper,
+  URLHelper,
+} from '../../../base';
 import { PermissionAccess } from '../../../core/permission';
 import { QuotaService } from '../../../core/quota';
 import { WorkspaceBlobStorage } from '../../../core/storage';
@@ -91,7 +92,7 @@ export class McpUploadService {
       bytes.length !== file.size ||
       createHash('sha256').update(bytes).digest('hex') !== file.sha256
     ) {
-      throw new BadRequestException('Upload bytes do not match the ticket');
+      throw new BlobInvalid('Upload bytes do not match the ticket');
     }
 
     const { workspaceId } = credential;
@@ -100,12 +101,12 @@ export class McpUploadService {
       const digest = createHash('sha256');
       for await (const chunk of existing.body) digest.update(chunk);
       if (digest.digest('hex') !== file.sha256) {
-        throw new BadRequestException('Attachment identifier is already used');
+        throw new BlobInvalid('Attachment identifier is already used');
       }
     } else {
       const quota = await this.quota.getWorkspaceQuotaCalculator(workspaceId);
       if (quota(file.size)) {
-        throw new BadRequestException('Attachment exceeds the workspace quota');
+        throw new BlobInvalid('Attachment exceeds the workspace quota');
       }
       await this.storage.put(workspaceId, file.sha256, bytes);
     }
@@ -133,7 +134,7 @@ export class McpUploadService {
         throw new Error();
       return parsed;
     } catch {
-      throw new ForbiddenException('Invalid attachment ticket');
+      throw new ActionForbidden('Invalid attachment ticket');
     }
   }
 
