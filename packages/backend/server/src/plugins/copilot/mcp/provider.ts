@@ -5,6 +5,8 @@ import z from 'zod/v3';
 import { DocReader, DocWriter } from '../../../core/doc';
 import { PermissionAccess } from '../../../core/permission';
 import { DocumentRetrievalService } from '../retrieval/document';
+import { mcpUploadFile, McpUploadService } from './upload';
+import { mcpWritesAvailable, requiresMcpWriteRevision } from './write-policy';
 
 type McpTextContent = {
   type: 'text';
@@ -100,30 +102,39 @@ export class WorkspaceMcpProvider {
     private readonly ac: PermissionAccess,
     private readonly reader: DocReader,
     private readonly writer: DocWriter,
-    private readonly retrieval: DocumentRetrievalService
+    private readonly retrieval: DocumentRetrievalService,
+    private readonly uploads: McpUploadService
   ) {}
 
   async for(
     userId: string,
     workspaceId: string,
-    accessMode: McpAccessMode = McpAccessMode.READ_ONLY
+    accessMode: McpAccessMode = McpAccessMode.READ_ONLY,
+    credentialId?: string
   ): Promise<WorkspaceMcpServer> {
     await this.ac.user(userId).workspace(workspaceId).assert('Workspace.Read');
 
     const readDocument = defineTool({
       name: 'read_document',
       title: 'Read Document',
-      description: 'Read a document with given ID',
-      parser: z.object({ docId: z.string() }),
+      description: 'Read a document as Markdown, optionally with its revision.',
+      parser: z.object({
+        docId: z.string(),
+        includeRevision: z.boolean().optional(),
+      }),
       inputSchema: {
         type: 'object',
         properties: {
           docId: { type: 'string' },
+          includeRevision: {
+            type: 'boolean',
+            description: 'Return JSON with markdown and baseRevision.',
+          },
         },
         required: ['docId'],
         additionalProperties: false,
       },
-      execute: async ({ docId }, options) => {
+      execute: async ({ docId, includeRevision }, options) => {
         const notFoundError = toolError(`Doc with id ${docId} not found.`);
 
         const accessible = await this.ac
@@ -146,6 +157,14 @@ export class WorkspaceMcpProvider {
         const abortedAfterRead = abortIfNeeded(options.signal);
         if (abortedAfterRead) return abortedAfterRead;
 
+        if (includeRevision) {
+          return toolText(
+            JSON.stringify({
+              markdown: content.markdown,
+              baseRevision: content.revision,
+            })
+          );
+        }
         return toolText(content.markdown);
       },
     });
@@ -202,10 +221,59 @@ export class WorkspaceMcpProvider {
 
     const tools = [readDocument, docSearch];
 
-    if (
-      accessMode === McpAccessMode.READ_WRITE &&
-      (env.dev || env.namespaces.canary)
-    ) {
+    if (accessMode === McpAccessMode.READ_WRITE && mcpWritesAvailable()) {
+      if (requiresMcpWriteRevision() && credentialId) {
+        const requestUpload = defineTool({
+          name: 'request_upload',
+          title: 'Request attachment uploads',
+          description:
+            'Request upload tickets for a document. PUT the file bytes with Content-Type application/octet-stream, the same MCP Authorization header, and the returned ticket in X-Affine-Upload-Ticket. Add the returned file URL to the document with update_document and its baseRevision.',
+          parser: z.object({
+            page: z.string().min(1).max(128),
+            files: z.array(mcpUploadFile).min(1).max(20),
+          }),
+          inputSchema: {
+            type: 'object',
+            properties: {
+              page: { type: 'string' },
+              files: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 20,
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    size: { type: 'integer', minimum: 1 },
+                    sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+                  },
+                  required: ['name', 'size', 'sha256'],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ['page', 'files'],
+            additionalProperties: false,
+          },
+          execute: async ({ page, files }) => {
+            try {
+              return toolText(
+                JSON.stringify(
+                  await this.uploads.request(
+                    { id: credentialId, workspaceId, userId },
+                    page,
+                    files
+                  )
+                )
+              );
+            } catch {
+              return toolError('Document attachment access denied.');
+            }
+          },
+        });
+        tools.push(requestUpload);
+      }
+
       const createDocument = defineTool({
         name: 'create_document',
         title: 'Create Document',
@@ -276,6 +344,7 @@ export class WorkspaceMcpProvider {
         parser: z.object({
           docId: z.string(),
           content: z.string(),
+          baseRevision: z.string().min(1).optional(),
         }),
         inputSchema: {
           type: 'object',
@@ -284,16 +353,22 @@ export class WorkspaceMcpProvider {
               type: 'string',
               description: 'The ID of the document to update',
             },
+            baseRevision: {
+              type: 'string',
+              description: 'The baseRevision returned by read_document.',
+            },
             content: {
               type: 'string',
               description:
                 'The complete new markdown content for the document body (do NOT include a title H1)',
             },
           },
-          required: ['docId', 'content'],
+          required: requiresMcpWriteRevision()
+            ? ['docId', 'content', 'baseRevision']
+            : ['docId', 'content'],
           additionalProperties: false,
         },
-        execute: async ({ docId, content }, options) => {
+        execute: async ({ docId, content, baseRevision }, options) => {
           const notFoundError = toolError(`Doc with id ${docId} not found.`);
 
           const accessible = await this.ac
@@ -306,12 +381,39 @@ export class WorkspaceMcpProvider {
           const abortedBeforeWrite = abortIfNeeded(options.signal);
           if (abortedBeforeWrite) return abortedBeforeWrite;
 
+          if (!baseRevision && requiresMcpWriteRevision()) {
+            return toolError('baseRevision is required.');
+          }
           try {
-            await this.writer.updateDoc(workspaceId, docId, content, userId);
+            const result = baseRevision
+              ? await this.writer.updateDocAtRevision(
+                  workspaceId,
+                  docId,
+                  content,
+                  userId,
+                  baseRevision
+                )
+              : await this.writer.updateDoc(
+                  workspaceId,
+                  docId,
+                  content,
+                  userId
+                );
+            if ('currentRevision' in result && !result.success) {
+              return toolError(
+                JSON.stringify({
+                  code: 'REVISION_CONFLICT',
+                  currentRevision: result.currentRevision,
+                })
+              );
+            }
             return toolText(
               JSON.stringify({
                 success: true,
                 docId,
+                ...('currentRevision' in result
+                  ? { baseRevision: result.currentRevision }
+                  : {}),
                 message: 'Document updated successfully',
               })
             );

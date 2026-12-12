@@ -1,5 +1,7 @@
 import {
+  BadRequestException,
   Controller,
+  ForbiddenException,
   Delete,
   Get,
   HttpCode,
@@ -8,9 +10,12 @@ import {
   Logger,
   Param,
   Post,
+  Put,
+  type RawBodyRequest,
   Req,
   Res,
 } from '@nestjs/common';
+import { McpAccessMode } from '@prisma/client';
 import type { Request, Response } from 'express';
 
 import { ActionForbidden, Throttle } from '../../../base';
@@ -19,6 +24,9 @@ import { extractTokenFromHeader } from '../../../core/auth/input';
 import { CopilotEnabled } from '../feature';
 import { McpCredentialService } from './credential';
 import { WorkspaceMcpProvider, type WorkspaceMcpServer } from './provider';
+
+import { McpUploadService } from './upload';
+import { requiresMcpWriteRevision } from './write-policy';
 
 type JsonRpcId = string | number | null;
 
@@ -54,7 +62,8 @@ export class WorkspaceMcpController {
 
   constructor(
     private readonly provider: WorkspaceMcpProvider,
-    private readonly credentials: McpCredentialService
+    private readonly credentials: McpCredentialService,
+    private readonly uploads: McpUploadService
   ) {}
 
   @Get('/')
@@ -63,6 +72,26 @@ export class WorkspaceMcpController {
   @HttpCode(HttpStatus.METHOD_NOT_ALLOWED)
   async STATELESS_MCP_ENDPOINT() {
     return this.errorResponse(null, -32000, 'Method not allowed.');
+  }
+
+  @Throttle('default')
+  @Public()
+  @Put('/uploads')
+  async upload(
+    @Req() req: RawBodyRequest<Request>,
+    @Param('workspaceId') workspaceId: string
+  ) {
+    if (!requiresMcpWriteRevision()) throw new ForbiddenException();
+    const token = extractTokenFromHeader(req.get('authorization') ?? '') ?? '';
+    const credential = await this.credentials.authenticate(token, workspaceId);
+    if (credential.accessMode !== McpAccessMode.READ_WRITE) {
+      throw new ForbiddenException();
+    }
+    const ticket = req.get('x-affine-upload-ticket');
+    if (!ticket || !Buffer.isBuffer(req.rawBody)) {
+      throw new BadRequestException('Missing upload ticket or raw file bytes');
+    }
+    return this.uploads.complete(credential, ticket, req.rawBody);
   }
 
   @Throttle('default')
@@ -86,7 +115,8 @@ export class WorkspaceMcpController {
       const server = await this.provider.for(
         credential.userId,
         workspaceId,
-        credential.accessMode
+        credential.accessMode,
+        credential.id
       );
       const body = req.body as unknown;
       const isBatch = Array.isArray(body);

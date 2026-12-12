@@ -198,6 +198,44 @@ export class DocWriter {
     return { success: true };
   }
 
+  async updateDocAtRevision(
+    workspaceId: string,
+    docId: string,
+    markdown: string,
+    editorId: string,
+    revision: string
+  ) {
+    const result = await this.storage.pushDocUpdateAtRevision(
+      workspaceId,
+      docId,
+      revision,
+      current => updateDocWithMarkdown(Buffer.from(current), markdown, docId),
+      editorId
+    );
+    if (!result.success) {
+      return result;
+    }
+    if (result.update) {
+      this.emitDocUpdatesPushed({
+        spaceId: workspaceId,
+        docId,
+        updates: [result.update],
+        timestamp: result.timestamp,
+        editor: editorId,
+      });
+      await this.updateDocProperties(
+        workspaceId,
+        docId,
+        { updatedBy: editorId },
+        editorId
+      );
+    }
+    return {
+      success: true as const,
+      currentRevision: String(result.timestamp),
+    };
+  }
+
   /**
    * Updates document metadata (currently title only).
    *
