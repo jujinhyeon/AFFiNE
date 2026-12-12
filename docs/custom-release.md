@@ -1,6 +1,6 @@
 # 홈 위키 AFFiNE 릴리스
 
-`custom`는 홈 위키용 이미지를 만드는 브랜치다. 첫 기준은 AFFiNE 공식 안정판 `v0.27.4`다. 업스트림은 `toeverything/AFFiNE`의 공식 릴리스 태그에서 확인한다. GitHub의 `release` 브랜치와 공식 릴리스 태그는 각자의 이력을 갖는다. [공식 릴리스](https://github.com/toeverything/AFFiNE/releases)
+`custom`은 홈 위키용 이미지를 만드는 브랜치다. 첫 기준은 AFFiNE 공식 안정판 `v0.27.4`다. 업스트림은 `toeverything/AFFiNE`의 공식 릴리스 태그에서 확인한다. GitHub의 `release` 브랜치와 공식 릴리스 태그는 각자의 이력을 갖는다. [공식 릴리스](https://github.com/toeverything/AFFiNE/releases)
 
 기능 브랜치와 업스트림 갱신 브랜치는 `origin/custom`에서 시작한다. 각 변경을 병합 커밋으로 남긴다. GitHub의 `Preserve custom release history` 규칙은 `custom`의 강제 푸시와 삭제를 막는다. [브랜치 규칙](https://github.com/jujinhyeon/AFFiNE/rules/29354268)
 
