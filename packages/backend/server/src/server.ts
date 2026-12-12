@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import { json, type NextFunction, type Request, type Response } from 'express';
 import graphqlUploadExpress from 'graphql-upload/graphqlUploadExpress.mjs';
 
 import {
@@ -20,6 +21,7 @@ import { SocketIoAdapter } from './base/websocket';
 import { AuthGuard } from './core/auth';
 import { TelemetryService } from './core/telemetry/service';
 import { serverTimingAndCache } from './middleware/timing';
+import { requiresMcpWriteRevision } from './plugins/copilot/mcp/write-policy';
 
 const OneMB = 1024 * 1024;
 
@@ -82,6 +84,17 @@ export async function run() {
 
   if (config.server.path) {
     app.setGlobalPrefix(config.server.path);
+  }
+
+  if (requiresMcpWriteRevision()) {
+    const prefix = config.server.path.replace(/^\/+|\/+$/g, '');
+    const path = [prefix, 'api/workspaces/:workspaceId/mcp']
+      .filter(Boolean)
+      .join('/');
+    const parseMcpJson = json({ limit: '2mb' });
+    app.use(`/${path}`, (req: Request, res: Response, next: NextFunction) =>
+      parseMcpJson(req, res, next)
+    );
   }
 
   app.use(serverTimingAndCache);
