@@ -113,17 +113,24 @@ export class WorkspaceMcpProvider {
     const readDocument = defineTool({
       name: 'read_document',
       title: 'Read Document',
-      description: 'Read a document with given ID',
-      parser: z.object({ docId: z.string() }),
+      description: 'Read a document as Markdown, optionally with its revision.',
+      parser: z.object({
+        docId: z.string(),
+        includeRevision: z.boolean().optional(),
+      }),
       inputSchema: {
         type: 'object',
         properties: {
           docId: { type: 'string' },
+          includeRevision: {
+            type: 'boolean',
+            description: 'Return JSON with markdown and baseRevision.',
+          },
         },
         required: ['docId'],
         additionalProperties: false,
       },
-      execute: async ({ docId }, options) => {
+      execute: async ({ docId, includeRevision }, options) => {
         const notFoundError = toolError(`Doc with id ${docId} not found.`);
 
         const accessible = await this.ac
@@ -146,6 +153,14 @@ export class WorkspaceMcpProvider {
         const abortedAfterRead = abortIfNeeded(options.signal);
         if (abortedAfterRead) return abortedAfterRead;
 
+        if (includeRevision) {
+          return toolText(
+            JSON.stringify({
+              markdown: content.markdown,
+              baseRevision: content.revision,
+            })
+          );
+        }
         return toolText(content.markdown);
       },
     });
