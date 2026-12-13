@@ -66,6 +66,7 @@ export type DocumentBlockEdit =
       blockId: string;
       expectedText: string;
       rows: InlineRun[][][];
+      moveChildrenToPreviousList?: boolean;
     }
   | {
       type: 'insert_image';
@@ -128,14 +129,16 @@ function tableCellKey(block: YMap<unknown>, { row, column }: TableCell) {
 }
 
 function replaceTextBlockWithTable(
+  blocks: YMap<unknown>,
   block: YMap<unknown>,
-  expectedText: string,
-  rows: InlineRun[][][]
+  {
+    blockId,
+    expectedText,
+    rows,
+    moveChildrenToPreviousList,
+  }: Extract<DocumentBlockEdit, { type: 'replace_text_block_with_table' }>
 ) {
   const children = block.get('sys:children');
-  if (!(children instanceof YArray) || children.length !== 0) {
-    throw new Error('Only a text block without children can become a table.');
-  }
   if (
     readText(block.get('prop:text'))
       .map((span: Insert) => span.insert)
@@ -146,6 +149,27 @@ function replaceTextBlockWithTable(
   const columns = rows[0]?.length;
   if (!columns || rows.some(row => row.length !== columns)) {
     throw new Error('Every table row must have the same number of columns.');
+  }
+  if (children instanceof YArray && children.length) {
+    if (!moveChildrenToPreviousList) {
+      throw new Error('A table cannot contain child blocks.');
+    }
+    const placement = notePlacement(blocks, blockId, true);
+    const previous =
+      placement.index > 0
+        ? blocks.get(placement.children.get(placement.index - 1))
+        : undefined;
+    const listChildren =
+      previous instanceof YMap && previous.get('sys:flavour') === 'affine:list'
+        ? previous.get('sys:children')
+        : null;
+    if (!(listChildren instanceof YArray)) {
+      throw new Error(
+        'The previous block must be a list to preserve child blocks.'
+      );
+    }
+    listChildren.push(children.toArray());
+    children.delete(0, children.length);
   }
   const order = (index: number) => `a0${String(index).padStart(3, '0')}V`;
   const columnIds = rows[0].map((_, index) => {
@@ -516,7 +540,7 @@ export function documentBlockUpdate(
           edit.type === 'replace_text_block_with_table' &&
           (flavour === 'affine:paragraph' || flavour === 'affine:list')
         ) {
-          replaceTextBlockWithTable(block, edit.expectedText, edit.rows);
+          replaceTextBlockWithTable(blocks, block, edit);
         } else if (
           edit.type === 'set_table_cell' &&
           flavour === 'affine:table'

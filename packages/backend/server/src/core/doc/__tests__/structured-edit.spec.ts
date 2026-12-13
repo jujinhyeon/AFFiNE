@@ -30,7 +30,7 @@ function fixture() {
     return node;
   }
   const pageChildren = YArray.from(['note']);
-  const noteChildren = YArray.from(['paragraph', 'table']);
+  const noteChildren = YArray.from<string>(['paragraph', 'table']);
   block('page', 'affine:page', [['sys:children', pageChildren]]);
   block('note', 'affine:note', [['sys:children', noteChildren]]);
   const paragraph = new Text('Existing text');
@@ -195,6 +195,42 @@ test('a leaf text block can become a table and preserve its anchor', t => {
       delta: [{ insert: '10-28', attributes: { code: true } }],
     }
   );
+});
+
+test('restoring a table can preserve list children in the previous list', t => {
+  const { doc, blocks, noteChildren } = fixture();
+  t.teardown(() => doc.destroy());
+  const parent = blocks.get('paragraph') as YMap<unknown>;
+  parent.set('sys:flavour', 'affine:list');
+  parent.set('sys:children', YArray.from(['first-child']));
+  const block = new YMap<unknown>([
+    ['sys:id', 'flattened'],
+    ['sys:flavour', 'affine:list'],
+    ['sys:children', YArray.from(['table-child'])],
+    ['prop:text', new Text('Flattened table')],
+  ]);
+  blocks.set('flattened', block);
+  noteChildren.insert(1, ['flattened']);
+  const edit = {
+    type: 'replace_text_block_with_table' as const,
+    blockId: 'flattened',
+    expectedText: 'Flattened table',
+    rows: [[[{ text: 'Restored' }]]],
+  };
+  const before = encodeStateAsUpdate(doc);
+  t.throws(() => documentBlockUpdate(before, [edit]));
+  applyUpdate(
+    doc,
+    documentBlockUpdate(before, [{ ...edit, moveChildrenToPreviousList: true }])
+      .update
+  );
+  t.deepEqual(noteChildren.toArray(), ['paragraph', 'flattened', 'table']);
+  t.deepEqual((parent.get('sys:children') as YArray<string>).toArray(), [
+    'first-child',
+    'table-child',
+  ]);
+  t.deepEqual((block.get('sys:children') as YArray<string>).toArray(), []);
+  t.is(block.get('sys:flavour'), 'affine:table');
 });
 
 test('headings can fold existing siblings and retain their IDs on update', t => {

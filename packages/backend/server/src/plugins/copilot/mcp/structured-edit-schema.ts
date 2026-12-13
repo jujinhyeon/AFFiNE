@@ -110,6 +110,7 @@ export const documentBlockEdits = z.strictObject({
           blockId: id,
           expectedText: z.string().min(1).max(200000),
           rows: z.array(z.array(runs).min(1).max(30)).min(1).max(100),
+          moveChildrenToPreviousList: z.boolean().optional(),
         }),
         z.strictObject({
           type: z.literal('insert_image'),
