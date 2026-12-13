@@ -15,6 +15,7 @@ const allowed = new Set([
   'update_document',
   'update_document_blocks',
   'update_workspace_organization',
+  'reconcile_workspace_table',
   'set_document_template',
   'set_document_emoji',
   'request_upload',

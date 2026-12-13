@@ -62,6 +62,12 @@ export type DocumentBlockEdit =
       runs: InlineRun[];
     }
   | {
+      type: 'replace_text_block_with_table';
+      blockId: string;
+      expectedText: string;
+      rows: InlineRun[][][];
+    }
+  | {
       type: 'insert_image';
       sourceId: string;
       afterBlockId?: string;
@@ -79,6 +85,11 @@ export type DocumentBlockEdit =
       level: number;
       text: string;
       collapsed: boolean;
+    }
+  | {
+      type: 'insert_paragraph';
+      beforeBlockId: string;
+      runs: InlineRun[];
     }
   | {
       type: 'set_heading_collapsed';
@@ -114,6 +125,53 @@ function tableCellKey(block: YMap<unknown>, { row, column }: TableCell) {
   if (!selectedRow || !selectedColumn)
     throw new Error('Table cell is out of range.');
   return `prop:cells.${selectedRow.id}:${selectedColumn.id}.text`;
+}
+
+function replaceTextBlockWithTable(
+  block: YMap<unknown>,
+  expectedText: string,
+  rows: InlineRun[][][]
+) {
+  const children = block.get('sys:children');
+  if (!(children instanceof YArray) || children.length !== 0) {
+    throw new Error('Only a text block without children can become a table.');
+  }
+  if (
+    readText(block.get('prop:text'))
+      .map((span: Insert) => span.insert)
+      .join('') !== expectedText
+  ) {
+    throw new Error('Table source text does not match.');
+  }
+  const columns = rows[0]?.length;
+  if (!columns || rows.some(row => row.length !== columns)) {
+    throw new Error('Every table row must have the same number of columns.');
+  }
+  const order = (index: number) => `a0${String(index).padStart(3, '0')}V`;
+  const columnIds = rows[0].map((_, index) => {
+    const id = nanoid();
+    block.set(`prop:columns.${id}.columnId`, id);
+    block.set(`prop:columns.${id}.order`, order(index));
+    return id;
+  });
+  for (const [rowIndex, row] of rows.entries()) {
+    const id = nanoid();
+    block.set(`prop:rows.${id}.rowId`, id);
+    block.set(`prop:rows.${id}.order`, order(rowIndex));
+    for (const [columnIndex, runs] of row.entries()) {
+      setRichText(
+        block,
+        `prop:cells.${id}:${columnIds[columnIndex]}.text`,
+        runs
+      );
+    }
+  }
+  block.set('sys:flavour', 'affine:table');
+  block.set('sys:version', 1);
+  block.delete('prop:text');
+  block.delete('prop:type');
+  block.delete('prop:checked');
+  block.delete('prop:collapsed');
 }
 
 type Insert = { insert: string; attributes?: Record<string, unknown> };
@@ -389,25 +447,33 @@ export function documentBlockUpdate(
     });
     doc.transact(() => {
       for (const edit of edits) {
-        if (edit.type === 'insert_heading') {
+        if (
+          edit.type === 'insert_heading' ||
+          edit.type === 'insert_paragraph'
+        ) {
           const { children, index } = notePlacement(
             blocks,
             edit.beforeBlockId,
             true
           );
           const id = nanoid();
-          blocks.set(
-            id,
-            new YMap<unknown>([
-              ['sys:id', id],
-              ['sys:flavour', 'affine:paragraph'],
-              ['sys:version', 1],
-              ['sys:children', new YArray()],
-              ['prop:type', `h${edit.level}`],
-              ['prop:text', new Text(edit.text)],
-              ['prop:collapsed', edit.collapsed],
-            ])
-          );
+          const paragraph = new YMap<unknown>([
+            ['sys:id', id],
+            ['sys:flavour', 'affine:paragraph'],
+            ['sys:version', 1],
+            ['sys:children', new YArray()],
+            [
+              'prop:type',
+              edit.type === 'insert_heading' ? `h${edit.level}` : 'text',
+            ],
+          ]);
+          blocks.set(id, paragraph);
+          if (edit.type === 'insert_heading') {
+            paragraph.set('prop:text', new Text(edit.text));
+            paragraph.set('prop:collapsed', edit.collapsed);
+          } else {
+            setRichText(paragraph, 'prop:text', edit.runs);
+          }
           children.insert(index, [id]);
           inserted.push(id);
           continue;
@@ -446,7 +512,15 @@ export function documentBlockUpdate(
         if (!(block instanceof YMap))
           throw new Error('Document block not found.');
         const flavour = block.get('sys:flavour');
-        if (edit.type === 'set_table_cell' && flavour === 'affine:table') {
+        if (
+          edit.type === 'replace_text_block_with_table' &&
+          (flavour === 'affine:paragraph' || flavour === 'affine:list')
+        ) {
+          replaceTextBlockWithTable(block, edit.expectedText, edit.rows);
+        } else if (
+          edit.type === 'set_table_cell' &&
+          flavour === 'affine:table'
+        ) {
           setRichText(block, tableCellKey(block, edit), edit.runs);
         } else if (
           edit.type === 'set_heading_collapsed' &&
@@ -488,9 +562,6 @@ export function documentBlockUpdate(
   }
 }
 
-export const docTemplatePropertiesId = 'db$docProperties';
-export const docExplorerIconsId = 'db$explorerIcon';
-
 function readWorkspaceRow<T>(
   snapshot: Uint8Array,
   id: string,
@@ -530,16 +601,38 @@ export function readTemplateProperty(snapshot: Uint8Array, docId: string) {
   return readWorkspaceRow(snapshot, docId, isRegisteredTemplate);
 }
 
+export function readTemplateFolder(snapshot: Uint8Array, docId: string) {
+  return readWorkspaceRow(snapshot, docId, row => {
+    const folderId = row.get('templateFolderId');
+    return isRegisteredTemplate(row) && typeof folderId === 'string'
+      ? folderId
+      : undefined;
+  });
+}
+
 export function templatePropertyUpdate(
   snapshot: Uint8Array,
   docId: string,
-  isTemplate: boolean
+  isTemplate: boolean,
+  templateFolderId?: string | null
 ) {
   return workspaceRowUpdate(snapshot, docId, row => {
-    if (isRegisteredTemplate(row) === isTemplate) return false;
+    const previousFolder = row.get('templateFolderId');
+    const nextFolder = isTemplate
+      ? templateFolderId === undefined
+        ? previousFolder
+        : (templateFolderId ?? undefined)
+      : undefined;
+    if (
+      isRegisteredTemplate(row) === isTemplate &&
+      previousFolder === nextFolder
+    )
+      return false;
     if (!row.has('id')) row.set('id', docId);
     if (isTemplate) row.delete('$$DELETED');
     row.set('isTemplate', isTemplate);
+    if (typeof nextFolder === 'string') row.set('templateFolderId', nextFolder);
+    else row.delete('templateFolderId');
     return true;
   });
 }

@@ -2,10 +2,51 @@ import test from 'ava';
 import { applyUpdate, Array as YArray, Doc, encodeStateAsUpdate } from 'yjs';
 
 import {
+  mergeLegacyWorkspaceTable,
+  organizationDocId,
   readOrganization,
   readOrganizationTargets,
   updateOrganization,
 } from '../workspace-organization';
+
+test('merge uses the client workspace table and preserves current client values and tombstones', t => {
+  const source = new Doc();
+  const target = new Doc();
+  t.teardown(() => {
+    source.destroy();
+    target.destroy();
+  });
+  t.is(organizationDocId('workspace', 'folders'), 'db$workspace$folders');
+  source.getMap('same').set('title', 'Historical');
+  source.getMap('same').set('template', true);
+  source.getMap('same').set('hint', 'Historical hint');
+  source.getMap('same').set('isDeleted', true);
+  source.getMap('deleted').set('title', 'Old');
+  source.getMap('new').set('title', 'Imported');
+  target.getMap('same').set('title', 'Current');
+  target.getMap('same').set('hint', 'Current hint');
+  target.getMap('same').delete('hint');
+  target.getMap('deleted').set('$$DELETED', true);
+  const legacy = encodeStateAsUpdate(source);
+  const merged = mergeLegacyWorkspaceTable(encodeStateAsUpdate(target), legacy);
+  t.is(merged.fields, 2);
+  t.deepEqual(merged.conflicts, [
+    { id: 'same', key: 'title' },
+    { id: 'same', key: 'hint' },
+    { id: 'same', key: 'isDeleted' },
+    { id: 'deleted', key: '$$DELETED' },
+  ]);
+  applyUpdate(target, merged.update);
+  t.deepEqual(target.getMap('same').toJSON(), {
+    title: 'Current',
+    template: true,
+  });
+  t.deepEqual(target.getMap('new').toJSON(), { title: 'Imported' });
+  t.deepEqual(
+    mergeLegacyWorkspaceTable(encodeStateAsUpdate(target), legacy).update,
+    new Uint8Array([0, 0])
+  );
+});
 
 test('organization edits preserve unrelated workspace data and use the explorer records', t => {
   const workspace = new Doc();

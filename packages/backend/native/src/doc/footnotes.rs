@@ -544,20 +544,69 @@ pub(super) fn read(
   ai_editable: bool,
   url_prefix: Option<String>,
 ) -> Result<MarkdownResult, ParseError> {
-  if !binary.windows(b"footnote".len()).any(|window| window == b"footnote") {
+  let has_footnotes = binary.windows(b"footnote".len()).any(|window| window == b"footnote");
+  let has_images = binary
+    .windows(b"inlineImage".len())
+    .any(|window| window == b"inlineImage");
+  if !has_footnotes && !has_images {
     return affine_doc_loader::parse_doc_to_markdown(binary, id, ai_editable, url_prefix);
   }
   let doc = Doc::try_from_binary_v1(&binary)?;
   let mut markers = Markers::new();
-  let changed = project(&doc, |note, count| {
-    let token = markers.add(Rc::new(note));
-    Some(token.repeat(count))
-  })?;
-  if !changed {
+  if has_footnotes {
+    project(&doc, |note, count| {
+      let token = markers.add(Rc::new(note));
+      Some(token.repeat(count))
+    })?;
+  }
+  let mut images = Vec::new();
+  let image_prefix = format!("AFFINEIMAGE{}X", Uuid::new_v4().simple());
+  let workspace_id = url_prefix
+    .as_deref()
+    .and_then(|prefix| prefix.strip_prefix("/workspace/"));
+  if has_images {
+    for text in read_texts(&doc)? {
+      update_text(text, |value, attributes| {
+        let Some(Any::Object(image)) = attributes.get("inlineImage") else {
+          return Vec::new();
+        };
+        let Some(Any::String(source_id)) = image.get("sourceId") else {
+          return Vec::new();
+        };
+        if source_id.is_empty()
+          || !source_id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+          return Vec::new();
+        }
+        let alt = match image.get("alt") {
+          Some(Any::String(alt)) => alt
+            .replace(['\n', '\r'], " ")
+            .replace('\\', "\\\\")
+            .replace('[', "\\[")
+            .replace(']', "\\]")
+            .replace('|', "\\|"),
+          _ => String::new(),
+        };
+        let url = match workspace_id {
+          Some(id) => format!("/api/workspaces/{}/blobs/{source_id}", encode_uri(id)),
+          None => format!("blob://{source_id}"),
+        };
+        let marker = format!("{image_prefix}{}X", images.len());
+        images.push((marker.clone(), format!("![{alt}]({url})")));
+        vec![(0..value.len(), marker, TextAttributes::new())]
+      })?;
+    }
+  }
+  if markers.references == 0 && images.is_empty() {
     return affine_doc_loader::parse_doc_to_markdown(binary, id, ai_editable, url_prefix);
   }
   let mut result = affine_doc_loader::parse_doc_to_markdown(doc.encode_update_v1()?, id, ai_editable, url_prefix)?;
   result.markdown = restore_markdown(&result.markdown, &markers);
+  for (marker, image) in images {
+    result.markdown = result.markdown.replace(&marker, &image);
+  }
   Ok(result)
 }
 
@@ -686,6 +735,52 @@ mod tests {
 
   fn exported(binary: &[u8]) -> String {
     read(binary.to_vec(), "doc".into(), false, None).unwrap().markdown
+  }
+
+  #[test]
+  fn exports_workspace_images_in_table_cells() {
+    let binary = create("Title", "| Image |\n| --- |\n| marker |", "doc").unwrap();
+    let doc = Doc::try_from_binary_v1(binary).unwrap();
+    let mut table = doc
+      .get_map("blocks")
+      .unwrap()
+      .values()
+      .filter_map(|value| value.to_map())
+      .find(|block| block.entries().any(|(key, _)| is_table_cell(key)))
+      .unwrap();
+    let cell = table
+      .entries()
+      .find_map(|(key, value)| match value {
+        Value::Any(Any::String(text)) if is_table_cell(key) && text == "marker" => Some(key.to_string()),
+        _ => None,
+      })
+      .unwrap();
+    let mut image = doc.create_text().unwrap();
+    image
+      .apply_delta(&[TextDeltaOp::Insert {
+        insert: TextInsert::Text(" ".into()),
+        format: Some(
+          [(
+            "inlineImage".into(),
+            Any::from(serde_json::json!({ "sourceId": "picture", "alt": "Example" })),
+          )]
+          .into(),
+        ),
+      }])
+      .unwrap();
+    table.insert(cell, image).unwrap();
+    let rendered = read(
+      doc.encode_update_v1().unwrap(),
+      "doc".into(),
+      false,
+      Some("/workspace/sample".into()),
+    )
+    .unwrap();
+    assert!(
+      rendered
+        .markdown
+        .contains("![Example](/api/workspaces/sample/blobs/picture)")
+    );
   }
 
   #[test]

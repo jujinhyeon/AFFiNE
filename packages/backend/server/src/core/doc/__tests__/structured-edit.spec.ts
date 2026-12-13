@@ -165,6 +165,38 @@ test('inline images preserve adjacent text and image attributes in a table cell'
   );
 });
 
+test('a leaf text block can become a table and preserve its anchor', t => {
+  const { doc, blocks, noteChildren } = fixture();
+  t.teardown(() => doc.destroy());
+  const paragraph = blocks.get('paragraph') as YMap<unknown>;
+  paragraph.set('sys:children', new YArray());
+  const edit = {
+    type: 'replace_text_block_with_table' as const,
+    blockId: 'paragraph',
+    expectedText: 'Existing text',
+    rows: [[[{ text: 'Range' }]], [[{ text: '10-28', code: true as const }]]],
+  };
+  const before = encodeStateAsUpdate(doc);
+  t.throws(() =>
+    documentBlockUpdate(before, [{ ...edit, expectedText: 'Other' }])
+  );
+  applyUpdate(doc, documentBlockUpdate(before, [edit]).update);
+  t.deepEqual(noteChildren.toArray(), ['paragraph', 'table']);
+  t.is(blocks.get('paragraph'), paragraph);
+  t.deepEqual(
+    readDocumentBlock(encodeStateAsUpdate(doc), 'paragraph', {
+      row: 1,
+      column: 0,
+    }),
+    {
+      flavour: 'affine:table',
+      row: 1,
+      column: 0,
+      delta: [{ insert: '10-28', attributes: { code: true } }],
+    }
+  );
+});
+
 test('headings can fold existing siblings and retain their IDs on update', t => {
   const { doc, noteChildren } = fixture();
   t.teardown(() => doc.destroy());

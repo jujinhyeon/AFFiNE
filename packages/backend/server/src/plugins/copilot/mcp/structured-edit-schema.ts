@@ -1,5 +1,7 @@
 import { z } from 'zod/v4';
 
+import { workspaceTables } from '../../../core/doc/workspace-organization';
+
 const id = z.string().min(1).max(512);
 const revision = z.string().regex(/^\d{1,16}$/);
 const sourceId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
@@ -104,6 +106,12 @@ export const documentBlockEdits = z.strictObject({
           runs,
         }),
         z.strictObject({
+          type: z.literal('replace_text_block_with_table'),
+          blockId: id,
+          expectedText: z.string().min(1).max(200000),
+          rows: z.array(z.array(runs).min(1).max(30)).min(1).max(100),
+        }),
+        z.strictObject({
           type: z.literal('insert_image'),
           afterBlockId: id.optional(),
           sourceId,
@@ -115,6 +123,11 @@ export const documentBlockEdits = z.strictObject({
           level: z.number().int().min(1).max(6),
           text: z.string().min(1).max(4096),
           collapsed: z.boolean(),
+        }),
+        z.strictObject({
+          type: z.literal('insert_paragraph'),
+          beforeBlockId: id,
+          runs: runs.min(1),
         }),
         z.strictObject({
           type: z.literal('set_heading_collapsed'),
@@ -139,11 +152,17 @@ export const documentBlockEdits = z.strictObject({
     .max(100),
 });
 
-export const documentTemplateEdit = z.strictObject({
-  docId: id,
-  templateRevision: revision,
-  isTemplate: z.boolean(),
-});
+export const documentTemplateEdit = z
+  .strictObject({
+    docId: id,
+    templateRevision: revision,
+    isTemplate: z.boolean(),
+    templateFolderId: id.nullable().optional(),
+  })
+  .refine(
+    value => value.isTemplate || !value.templateFolderId,
+    'Only registered templates can have a template folder.'
+  );
 
 const emojiSequence = new RegExp('^\\p{RGI_Emoji}$', 'v');
 
@@ -193,6 +212,10 @@ const collectionFilter = z
 
 export const workspaceOrganizationRead = z.strictObject({
   kind: organizationKind,
+});
+
+export const workspaceTableReconciliation = z.strictObject({
+  table: z.enum(workspaceTables),
 });
 
 export const workspaceOrganizationEdit = z.discriminatedUnion('kind', [

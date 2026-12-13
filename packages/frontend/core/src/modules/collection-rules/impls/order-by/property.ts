@@ -1,6 +1,6 @@
 import type { WorkspacePropertyService } from '@affine/core/modules/workspace-property';
 import { Service } from '@toeverything/infra';
-import { type Observable, switchMap } from 'rxjs';
+import { map, type Observable, switchMap } from 'rxjs';
 
 import { OrderByProvider } from '../../provider';
 import type { OrderByParams } from '../../types';
@@ -24,7 +24,7 @@ export class PropertyOrderByProvider
     return property$.pipe(
       switchMap(property => {
         if (!property) {
-          throw new Error('Unknown property');
+          return items$.pipe(map(items => [...items]));
         }
         const type = property.type;
         const provider = this.framework.getOptional(

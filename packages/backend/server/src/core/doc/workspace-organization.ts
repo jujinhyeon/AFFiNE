@@ -1,6 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import { applyUpdate, Array as YArray, Doc } from 'yjs';
+import {
+  AbstractType,
+  applyUpdate,
+  Array as YArray,
+  Doc,
+  encodeStateAsUpdate,
+  encodeStateVector,
+} from 'yjs';
 
 export type WorkspaceOrganizationKind =
   | 'folders'
@@ -36,17 +43,88 @@ export type WorkspaceOrganizationEdit =
   | { kind: 'collections'; entries: CollectionEntry[] }
   | { kind: 'pinned_collections'; entries: PinnedCollectionEntry[] };
 
+export const workspaceTables = [
+  'folders',
+  'pinnedCollections',
+  'docProperties',
+  'docCustomPropertyInfo',
+  'explorerIcon',
+] as const;
+
+export type WorkspaceTable = (typeof workspaceTables)[number];
+
+export function workspaceTableDocId(
+  workspaceId: string,
+  table: WorkspaceTable
+) {
+  return `db$${workspaceId}$${table}`;
+}
+
+export function mergeLegacyWorkspaceTable(
+  target: Uint8Array,
+  legacy: Uint8Array
+) {
+  const destination = new Doc();
+  const source = new Doc();
+  const conflicts: { id: string; key: string }[] = [];
+  let fields = 0;
+  try {
+    if (target.length) applyUpdate(destination, target);
+    if (legacy.length) applyUpdate(source, legacy);
+    const before = encodeStateVector(destination);
+    destination.transact(() => {
+      for (const id of source.share.keys()) {
+        const from = source.getMap(id);
+        if (from.get('$$DELETED') === true) continue;
+        const to = destination.getMap(id);
+        if (to.get('$$DELETED') === true) {
+          conflicts.push({ id, key: '$$DELETED' });
+          continue;
+        }
+        const hasCurrentFields = to.size > 0;
+        const sourceFields = from.toJSON();
+        const currentFields = to.toJSON();
+        for (const [key, value] of from.entries()) {
+          if (key === '$$DELETED') continue;
+          if (to.has(key)) {
+            if (!isDeepStrictEqual(currentFields[key], sourceFields[key]))
+              conflicts.push({ id, key });
+          } else if (
+            to._map.get(key)?.deleted ||
+            (key === 'isDeleted' && value === true && hasCurrentFields)
+          ) {
+            conflicts.push({ id, key });
+          } else {
+            to.set(key, value instanceof AbstractType ? value.clone() : value);
+            fields++;
+          }
+        }
+      }
+    });
+    return {
+      update: fields
+        ? encodeStateAsUpdate(destination, before)
+        : new Uint8Array([0, 0]),
+      fields,
+      conflicts,
+    };
+  } finally {
+    destination.destroy();
+    source.destroy();
+  }
+}
+
 export function organizationDocId(
   workspaceId: string,
   kind: WorkspaceOrganizationKind
 ) {
   switch (kind) {
     case 'folders':
-      return 'db$folders';
+      return workspaceTableDocId(workspaceId, 'folders');
     case 'collections':
       return workspaceId;
     case 'pinned_collections':
-      return 'db$pinnedCollections';
+      return workspaceTableDocId(workspaceId, 'pinnedCollections');
   }
 }
 

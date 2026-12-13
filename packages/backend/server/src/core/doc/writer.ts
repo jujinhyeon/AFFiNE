@@ -14,21 +14,23 @@ import { PgWorkspaceDocStorageAdapter } from './adapters/workspace';
 import {
   type DocumentBlockEdit,
   documentBlockUpdate,
-  docExplorerIconsId,
-  docTemplatePropertiesId,
   emojiIconUpdate,
   isPageDocument,
   readDocumentIcon,
+  readTemplateFolder,
   readTemplateProperty,
   templatePropertyUpdate,
 } from './structured-edit';
 import {
+  mergeLegacyWorkspaceTable,
   organizationDocId,
   readOrganization,
   readOrganizationTargets,
   updateOrganization,
   type WorkspaceOrganizationEdit,
   type WorkspaceOrganizationKind,
+  type WorkspaceTable,
+  workspaceTableDocId,
 } from './workspace-organization';
 
 export interface CreateDocResult {
@@ -280,10 +282,14 @@ export class DocWriter {
   async getDocTemplate(workspaceId: string, docId: string) {
     const props = await this.storage.getDoc(
       workspaceId,
-      docTemplatePropertiesId
+      workspaceTableDocId(workspaceId, 'docProperties')
     );
     return {
       isTemplate: readTemplateProperty(props?.bin ?? new Uint8Array(), docId),
+      templateFolderId: readTemplateFolder(
+        props?.bin ?? new Uint8Array(),
+        docId
+      ),
       revision: String(props?.timestamp ?? 0),
     };
   }
@@ -293,20 +299,51 @@ export class DocWriter {
     docId: string,
     isTemplate: boolean,
     editorId: string,
-    revision: string
+    revision: string,
+    templateFolderId?: string | null
   ) {
+    if (templateFolderId) {
+      const { entries } = await this.getWorkspaceOrganization(
+        workspaceId,
+        'folders'
+      );
+      if (
+        !entries.some(
+          row =>
+            'id' in row &&
+            row.id === templateFolderId &&
+            'type' in row &&
+            row.type === 'folder'
+        ) ||
+        !entries.some(
+          row =>
+            'type' in row &&
+            row.type === 'doc' &&
+            row.parentId === templateFolderId &&
+            row.data === docId
+        )
+      ) {
+        throw new Error(
+          'The template must be linked directly in the selected folder.'
+        );
+      }
+    }
     return this.updatePagePropertyAtRevision(
       workspaceId,
       docId,
-      docTemplatePropertiesId,
+      workspaceTableDocId(workspaceId, 'docProperties'),
       editorId,
       revision,
-      snapshot => templatePropertyUpdate(snapshot, docId, isTemplate)
+      snapshot =>
+        templatePropertyUpdate(snapshot, docId, isTemplate, templateFolderId)
     );
   }
 
   async getDocIcon(workspaceId: string, docId: string) {
-    const doc = await this.storage.getDoc(workspaceId, docExplorerIconsId);
+    const doc = await this.storage.getDoc(
+      workspaceId,
+      workspaceTableDocId(workspaceId, 'explorerIcon')
+    );
     return {
       icon: readDocumentIcon(doc?.bin ?? new Uint8Array(), docId),
       revision: String(doc?.timestamp ?? 0),
@@ -324,6 +361,46 @@ export class DocWriter {
     return {
       entries: readOrganization(doc?.bin ?? new Uint8Array(), kind),
       revision: String(doc?.timestamp ?? 0),
+    };
+  }
+
+  async reconcileWorkspaceTable(
+    workspaceId: string,
+    table: WorkspaceTable,
+    editorId: string
+  ) {
+    const targetId = workspaceTableDocId(workspaceId, table);
+    const [legacy, target] = await Promise.all([
+      this.storage.getDoc(workspaceId, `db$${table}`),
+      this.storage.getDoc(workspaceId, targetId),
+    ]);
+    let fields = 0;
+    let conflicts: { id: string; key: string }[] = [];
+    if (!legacy)
+      return {
+        success: true,
+        revision: String(target?.timestamp ?? 0),
+        fields,
+        conflicts,
+      };
+    const result = await this.writeStructuredUpdate(
+      workspaceId,
+      targetId,
+      editorId,
+      String(target?.timestamp ?? 0),
+      binary => {
+        const merged = mergeLegacyWorkspaceTable(binary, legacy.bin);
+        fields = merged.fields;
+        conflicts = merged.conflicts;
+        return merged.update;
+      },
+      true
+    );
+    return {
+      success: result.success,
+      revision: result.currentRevision,
+      fields,
+      conflicts,
     };
   }
 
@@ -363,7 +440,7 @@ export class DocWriter {
     return this.updatePagePropertyAtRevision(
       workspaceId,
       docId,
-      docExplorerIconsId,
+      workspaceTableDocId(workspaceId, 'explorerIcon'),
       editorId,
       revision,
       snapshot => emojiIconUpdate(snapshot, docId, emoji)

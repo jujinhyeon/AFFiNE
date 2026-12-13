@@ -8,8 +8,8 @@ import {
   type BlockMarkdownAdapterMatcher,
   type MarkdownAST,
 } from '@blocksuite/affine-shared/adapters';
-import { nanoid } from '@blocksuite/store';
-import type { TableRow } from 'mdast';
+import { getAssetName, nanoid } from '@blocksuite/store';
+import type { PhrasingContent, TableRow } from 'mdast';
 
 import { parseTableFromMarkdown, processTable } from './utils';
 
@@ -49,21 +49,39 @@ export const tableBlockMarkdownAdapterMatcher: BlockMarkdownAdapterMatcher = {
     },
   },
   fromBlockSnapshot: {
-    enter: (o, context) => {
-      const { walkerContext, deltaConverter } = context;
+    enter: async (o, context) => {
+      const { walkerContext, deltaConverter, assets, updateAssetIds } = context;
       const { columns, rows, cells } = o.node
         .props as unknown as TableBlockPropsSerialized;
       const table = processTable(columns, rows, cells);
       const result: TableRow[] = [];
-      table.rows.forEach(v => {
-        result.push({
-          type: 'tableRow',
-          children: v.cells.map(v => ({
-            type: 'tableCell',
-            children: deltaConverter.deltaToAST(v.value.delta),
-          })),
-        });
-      });
+      for (const row of table.rows) {
+        const resultRow: TableRow = { type: 'tableRow', children: [] };
+        for (const cell of row.cells) {
+          const children: PhrasingContent[] = [];
+          for (const delta of cell.value.delta) {
+            const image = delta.attributes?.inlineImage;
+            if (!image || !assets) {
+              children.push(...deltaConverter.deltaToAST([delta]));
+              continue;
+            }
+            await assets.readFromBlob(image.sourceId);
+            const media = assets.getAssets();
+            if (media.has(image.sourceId)) {
+              updateAssetIds?.(image.sourceId);
+              children.push({
+                type: 'image',
+                url: `assets/${getAssetName(media, image.sourceId)}`,
+                alt: image.alt,
+              });
+            } else {
+              children.push({ type: 'text', value: image.alt });
+            }
+          }
+          resultRow.children.push({ type: 'tableCell', children });
+        }
+        result.push(resultRow);
+      }
 
       walkerContext
         .openNode({

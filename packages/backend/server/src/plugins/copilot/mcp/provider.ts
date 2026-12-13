@@ -14,6 +14,7 @@ import {
   documentTemplateEdit,
   workspaceOrganizationEdit,
   workspaceOrganizationRead,
+  workspaceTableReconciliation,
 } from './structured-edit-schema';
 import { mcpUploadFile, McpUploadService } from './upload';
 import { mcpWritesAvailable, requiresMcpWriteRevision } from './write-policy';
@@ -223,6 +224,7 @@ export class WorkspaceMcpProvider {
                 ? {
                     isTemplate: template.isTemplate,
                     templateRevision: template.revision,
+                    templateFolderId: template.templateFolderId,
                   }
                 : {}),
               ...(icon ? { icon: icon.icon, iconRevision: icon.revision } : {}),
@@ -355,6 +357,51 @@ export class WorkspaceMcpProvider {
     const tools = [readDocument, docSearch, readBlock, readOrganization];
 
     if (accessMode === McpAccessMode.READ_WRITE && mcpWritesAvailable()) {
+      tools.push(
+        defineTool({
+          name: 'reconcile_workspace_table',
+          title: 'Reconcile Workspace Table',
+          description:
+            'Copy missing records and properties from a legacy workspace table to the table used by AFFiNE clients. Existing client values take precedence. Requires workspace administration access.',
+          parser: workspaceTableReconciliation,
+          inputSchema: toJSONSchema(workspaceTableReconciliation, {
+            target: 'draft-7',
+          }),
+          execute: async ({ table }, options) => {
+            if (
+              !(await this.ac
+                .user(userId)
+                .workspace(workspaceId)
+                .can('Workspace.Settings.Update'))
+            ) {
+              return toolError('Workspace administration access required.');
+            }
+            const aborted = abortIfNeeded(options.signal);
+            if (aborted) return aborted;
+            try {
+              const result = await this.writer.reconcileWorkspaceTable(
+                workspaceId,
+                table,
+                userId
+              );
+              return result.success
+                ? toolText(JSON.stringify(result))
+                : toolError(
+                    JSON.stringify({
+                      code: 'REVISION_CONFLICT',
+                      currentRevision: result.revision,
+                    })
+                  );
+            } catch (error) {
+              return toolError(
+                error instanceof Error
+                  ? error.message
+                  : 'Failed to reconcile workspace table.'
+              );
+            }
+          },
+        })
+      );
       tools.push(
         defineTool({
           name: 'update_workspace_organization',
@@ -614,7 +661,7 @@ export class WorkspaceMcpProvider {
         name: 'update_document_blocks',
         title: 'Update Document Blocks',
         description:
-          'Edit paragraph or list text, rich table cells, and uploaded image blocks without replacing the document body. Read with includeBlockIds first. Row and column indices are zero-based and include any heading row. Image source IDs come from the same workspace.',
+          'Edit rich text, table cells, headings, and images without replacing the document body. Replace a text block with a table when legacy table syntax was stored as plain text. Read with includeBlockIds first. Row and column indices are zero-based and include the heading row. Image source IDs must come from the same workspace.',
         parser: documentBlockEdits,
         inputSchema: toJSONSchema(documentBlockEdits, { target: 'draft-7' }),
         execute: async ({ docId, baseRevision, edits }, options) => {
@@ -623,8 +670,12 @@ export class WorkspaceMcpProvider {
             return toolError(`Doc with id ${docId} not found.`);
           }
           const images = edits.flatMap(edit => {
-            if ('runs' in edit) {
-              return edit.runs.flatMap(run =>
+            if (
+              'runs' in edit ||
+              edit.type === 'replace_text_block_with_table'
+            ) {
+              const runs = 'runs' in edit ? edit.runs : edit.rows.flat(2);
+              return runs.flatMap(run =>
                 run.inlineImage ? [run.inlineImage.sourceId] : []
               );
             }
@@ -672,10 +723,13 @@ export class WorkspaceMcpProvider {
         name: 'set_document_template',
         title: 'Set Document Template',
         description:
-          'Register or unregister a document as a workspace template. Read with includeTemplate to obtain its templateRevision.',
+          'Register or unregister a document as a workspace template. Set templateFolderId to copy the linked template and template descendants together. Read with includeTemplate to obtain its templateRevision.',
         parser: documentTemplateEdit,
         inputSchema: toJSONSchema(documentTemplateEdit, { target: 'draft-7' }),
-        execute: async ({ docId, isTemplate, templateRevision }, options) => {
+        execute: async (
+          { docId, isTemplate, templateRevision, templateFolderId },
+          options
+        ) => {
           if (
             !(await this.ac
               .user(userId)
@@ -693,7 +747,8 @@ export class WorkspaceMcpProvider {
               docId,
               isTemplate,
               userId,
-              templateRevision
+              templateRevision,
+              templateFolderId
             );
             if (!result.success) {
               return toolError(
@@ -708,6 +763,7 @@ export class WorkspaceMcpProvider {
                 success: true,
                 docId,
                 isTemplate,
+                templateFolderId,
                 templateRevision: result.currentRevision,
               })
             );

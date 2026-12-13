@@ -8,6 +8,7 @@ export { DocsService } from './services/docs';
 
 import type { Framework } from '@toeverything/infra';
 
+import { WorkspaceServerService } from '../cloud';
 import { WorkspaceDBService } from '../db/services/db';
 import { WorkspaceScope } from '../workspace/scopes/workspace';
 import { WorkspaceService } from '../workspace/services/workspace';
@@ -29,6 +30,8 @@ export function configureDocModule(framework: Framework) {
     .service(DocsService, [
       DocsStore,
       DocPropertiesStore,
+      WorkspaceDBService,
+      WorkspaceServerService,
       [DocCreateMiddleware],
     ])
     .store(DocPropertiesStore, [WorkspaceService, WorkspaceDBService])
