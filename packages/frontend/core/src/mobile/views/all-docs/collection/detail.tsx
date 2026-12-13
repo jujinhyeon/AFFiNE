@@ -103,8 +103,9 @@ export const CollectionDetail = ({
 }: {
   collection: Collection;
 }) => {
-  const info = useLiveData(collection.info$);
-  if (info.allowList.length === 0 && info.rules.filters.length === 0) {
+  const rules = useLiveData(collection.rules$);
+  const allowList = useLiveData(collection.allowList$);
+  if (allowList.length === 0 && rules.filters.length === 0) {
     return (
       <Page header={<DetailHeader collection={collection} />}>
         <div style={{ flexGrow: 1 }}>

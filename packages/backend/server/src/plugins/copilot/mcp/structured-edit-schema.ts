@@ -210,6 +210,10 @@ const collectionFilter = z
       return false;
     }
   }, 'Expected a folder ID and a direct or descendants method.');
+const legacyCollectionFilter = collectionFilter.refine(
+  filter => filter.type !== 'system' || filter.key !== 'folder',
+  'Save folder filters in the collection view query.'
+);
 
 export const workspaceOrganizationRead = z.strictObject({
   kind: organizationKind,
@@ -245,7 +249,7 @@ export const workspaceOrganizationEdit = z.discriminatedUnion('kind', [
           id,
           name: z.string().min(1).max(512),
           rules: z.strictObject({
-            filters: z.array(collectionFilter).max(50),
+            filters: z.array(legacyCollectionFilter).max(50),
           }),
           allowList: z.array(id).max(5000),
           view: z
@@ -262,6 +266,12 @@ export const workspaceOrganizationEdit = z.discriminatedUnion('kind', [
                 key: id,
                 desc: z.boolean().optional(),
               }),
+              query: z
+                .strictObject({
+                  filters: z.array(collectionFilter).min(1).max(50),
+                  fallbackDocIds: z.array(id).max(5000),
+                })
+                .optional(),
             })
             .optional(),
         })

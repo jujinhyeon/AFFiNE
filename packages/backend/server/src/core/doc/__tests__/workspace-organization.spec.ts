@@ -1,6 +1,7 @@
 import test from 'ava';
 import { applyUpdate, Array as YArray, Doc, encodeStateAsUpdate } from 'yjs';
 
+import { workspaceOrganizationEdit } from '../../../plugins/copilot/mcp/structured-edit-schema';
 import {
   mergeLegacyWorkspaceTable,
   organizationDocId,
@@ -8,6 +9,73 @@ import {
   readOrganizationTargets,
   updateOrganization,
 } from '../workspace-organization';
+
+test('legacy collection edits preserve view rules without exposing folder filters to older clients', t => {
+  const doc = new Doc();
+  t.teardown(() => doc.destroy());
+  const setting = doc.getMap('setting');
+  const folderFilter = {
+    type: 'system' as const,
+    key: 'folder',
+    method: 'direct',
+    value: '{"folderId":"folder"}',
+  };
+  const row = {
+    id: 'collection',
+    name: 'From Folio',
+    rules: { filters: [] },
+    allowList: ['document'],
+    view: {
+      layout: 'list' as const,
+      columns: [{ key: 'title', label: 'Title' }],
+      orderBy: { type: 'system' as const, key: 'title' },
+      query: { filters: [folderFilter], fallbackDocIds: ['document'] },
+    },
+  };
+  const supported = {
+    kind: 'collections' as const,
+    baseRevision: '0',
+    entries: [row],
+  };
+  const unsupported = {
+    ...supported,
+    entries: [{ ...row, rules: { filters: [folderFilter] } }],
+  };
+  t.false(workspaceOrganizationEdit.safeParse(unsupported).success);
+  t.true(workspaceOrganizationEdit.safeParse(supported).success);
+  const edit = workspaceOrganizationEdit.parse(supported);
+  const targets = {
+    docs: new Set(['document', 'extra']),
+    tags: new Set<string>(),
+    collections: new Set<string>(),
+  };
+  applyUpdate(doc, updateOrganization(encodeStateAsUpdate(doc), edit, targets));
+  const array = setting.get('collections') as YArray<Omit<typeof row, 'view'>>;
+  t.deepEqual(array.get(0).rules, { filters: [] });
+  t.false('view' in array.get(0));
+  const legacyEdit = {
+    ...array.get(0),
+    name: 'Renamed on iPhone',
+    allowList: ['extra'],
+  };
+  doc.transact(() => {
+    array.delete(0, 1);
+    array.insert(0, [legacyEdit]);
+  });
+  const organization = readOrganization(
+    encodeStateAsUpdate(doc),
+    'collections'
+  );
+  t.deepEqual(organization, [{ ...legacyEdit, view: row.view }]);
+  const roundTrip = workspaceOrganizationEdit.parse({
+    ...supported,
+    entries: organization,
+  });
+  t.deepEqual(
+    updateOrganization(encodeStateAsUpdate(doc), roundTrip, targets),
+    new Uint8Array([0, 0])
+  );
+});
 
 test('merge uses the client workspace table and preserves current client values and tombstones', t => {
   const source = new Doc();

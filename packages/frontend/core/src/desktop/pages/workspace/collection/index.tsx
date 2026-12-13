@@ -176,13 +176,14 @@ export const Component = function CollectionPage() {
     return;
   }, [collection, globalContext, isActiveView]);
 
-  const info = useLiveData(collection?.info$);
+  const rules = useLiveData(collection?.rules$);
+  const allowList = useLiveData(collection?.allowList$);
 
   if (!collection) {
     return <PageNotFound />;
   }
   const inner =
-    info?.allowList.length === 0 && info?.rules.filters.length === 0 ? (
+    allowList?.length === 0 && rules?.filters.length === 0 ? (
       <Placeholder collection={collection} />
     ) : (
       <CollectionDetail key={collection.id} collection={collection} />

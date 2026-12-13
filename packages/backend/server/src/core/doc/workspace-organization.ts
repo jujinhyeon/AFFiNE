@@ -7,6 +7,7 @@ import {
   Doc,
   encodeStateAsUpdate,
   encodeStateVector,
+  Map as YMap,
 } from 'yjs';
 
 export type WorkspaceOrganizationKind =
@@ -22,18 +23,23 @@ export type FolderEntry = {
   index: string;
 };
 
+type CollectionRules = {
+  filters: { type: string; key: string; method: string; value?: string }[];
+};
+
+type CollectionView = {
+  layout: 'table' | 'list';
+  columns: { key: string; label: string }[];
+  orderBy: { type: 'property' | 'system'; key: string; desc?: boolean };
+  query?: CollectionRules & { fallbackDocIds: string[] };
+};
+
 export type CollectionEntry = {
   id: string;
   name: string;
-  rules: {
-    filters: { type: string; key: string; method: string; value?: string }[];
-  };
+  rules: CollectionRules;
   allowList: string[];
-  view?: {
-    layout: 'table' | 'list';
-    columns: { key: string; label: string }[];
-    orderBy: { type: 'property' | 'system'; key: string; desc?: boolean };
-  };
+  view?: CollectionView;
 };
 
 export type PinnedCollectionEntry = { collectionId: string; index: string };
@@ -136,6 +142,14 @@ function collectionArray(doc: Doc) {
   return value as YArray<CollectionEntry>;
 }
 
+function collectionViews(doc: Doc) {
+  const value = doc.getMap('setting').get('collectionViews');
+  if (value === undefined) return undefined;
+  if (!(value instanceof YMap))
+    throw new Error('Collection views have an invalid format.');
+  return value as YMap<CollectionView>;
+}
+
 function activeRows(doc: Doc) {
   return Array.from(
     doc.share.keys(),
@@ -150,7 +164,17 @@ export function readOrganization(
   const doc = new Doc();
   try {
     if (snapshot.length) applyUpdate(doc, snapshot);
-    if (kind === 'collections') return collectionArray(doc)?.toArray() ?? [];
+    if (kind === 'collections') {
+      const views = collectionViews(doc);
+      return (
+        collectionArray(doc)
+          ?.toArray()
+          .map(entry => {
+            const view = views?.get(entry.id);
+            return view ? { ...entry, view } : entry;
+          }) ?? []
+      );
+    }
     return activeRows(doc).map(([, row]) => row);
   } finally {
     doc.destroy();
@@ -240,6 +264,7 @@ export function updateOrganization(
           entries = new YArray<CollectionEntry>();
           doc.getMap('setting').set('collections', entries);
         }
+        let views = collectionViews(doc);
         for (const entry of edit.entries) {
           assertUnique(entry.allowList);
           if (entry.allowList.some(id => !targets.docs.has(id))) {
@@ -247,18 +272,29 @@ export function updateOrganization(
               `Collection ${entry.id} references a missing document.`
             );
           }
+          const { view, ...record } = entry;
+          if (view) {
+            if (view.query) assertUnique(view.query.fallbackDocIds);
+            if (!views) {
+              views = new YMap<CollectionView>();
+              doc.getMap('setting').set('collectionViews', views);
+            }
+            if (!isDeepStrictEqual(views.get(entry.id), view))
+              views.set(entry.id, view);
+          }
           const current = entries
             .toArray()
             .findIndex(row => row.id === entry.id);
           if (current < 0) {
-            entries.push([entry]);
+            entries.push([record]);
           } else {
             const previous = entries.get(current);
             const next = {
               ...previous,
-              ...entry,
-              rules: { ...previous.rules, ...entry.rules },
+              ...record,
+              rules: { ...previous.rules, ...record.rules },
             };
+            if (view) delete next.view;
             if (!isDeepStrictEqual(previous, next)) {
               entries.delete(current, 1);
               entries.insert(current, [next]);
