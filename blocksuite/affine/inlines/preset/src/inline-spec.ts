@@ -1,4 +1,5 @@
 import type { AffineTextAttributes } from '@blocksuite/affine-shared/types';
+import { StdIdentifier } from '@blocksuite/std';
 import {
   type InlineRootElement,
   InlineSpecExtension,
@@ -8,6 +9,33 @@ import { html } from 'lit';
 import { z } from 'zod';
 
 export type AffineInlineRootElement = InlineRootElement<AffineTextAttributes>;
+
+export const ImageInlineSpecExtension =
+  InlineSpecExtension<AffineTextAttributes>('inline-image', provider => {
+    const std = provider.get(StdIdentifier);
+    return {
+      name: 'inline-image',
+      schema: z.object({
+        inlineImage: z
+          .object({
+            id: z.string(),
+            sourceId: z.string(),
+            alt: z.string(),
+            width: z.number().int().positive().optional(),
+            height: z.number().int().positive().optional(),
+          })
+          .optional()
+          .nullable()
+          .catch(undefined),
+      }),
+      match: delta => !!delta.attributes?.inlineImage,
+      renderer: ({ delta }) => html`<affine-inline-image
+        .image=${delta.attributes?.inlineImage}
+        .std=${std}
+      ></affine-inline-image>`,
+      embed: true,
+    };
+  });
 
 export const BoldInlineSpecExtension =
   InlineSpecExtension<AffineTextAttributes>({
@@ -115,4 +143,5 @@ export const InlineSpecExtensions: ExtensionType[] = [
   CodeInlineSpecExtension,
   BackgroundInlineSpecExtension,
   ColorInlineSpecExtension,
+  ImageInlineSpecExtension,
 ];

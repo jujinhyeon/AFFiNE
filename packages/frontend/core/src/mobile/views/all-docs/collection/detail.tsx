@@ -3,6 +3,7 @@ import {
   EmptyCollectionDetail,
   EmptyDocs,
 } from '@affine/core/components/affine/empty';
+import { CollectionTable } from '@affine/core/components/explorer/collection-table';
 import {
   createDocExplorerContext,
   DocExplorerContext,
@@ -41,9 +42,18 @@ const CollectionDocs = ({ collection }: { collection: Collection }) => {
     })
   );
   const groups = useLiveData(explorerContextValue.groups$);
+  const view = useLiveData(collection.view$);
   const isEmpty =
     groups.length === 0 ||
     (groups.length && groups.every(group => !group.items.length));
+
+  useEffect(() => {
+    const preferences = explorerContextValue.displayPreference$;
+    preferences.next({
+      ...preferences.value,
+      view: view?.layout === 'list' ? 'list' : 'masonry',
+    });
+  }, [view, explorerContextValue.displayPreference$]);
 
   useEffect(() => {
     const subscription = collection.watch().subscribe({
@@ -66,6 +76,15 @@ const CollectionDocs = ({ collection }: { collection: Collection }) => {
         <EmptyDocs absoluteCenter />
         <Wrapper height={0} flexGrow={1} />
       </>
+    );
+  }
+
+  if (view?.layout === 'table') {
+    return (
+      <CollectionTable
+        rows={groups.flatMap(group => group.items)}
+        columns={view.columns}
+      />
     );
   }
 

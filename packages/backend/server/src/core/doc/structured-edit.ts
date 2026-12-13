@@ -19,6 +19,13 @@ export interface InlineRun {
   strike?: true;
   code?: true;
   link?: string;
+  inlineImage?: {
+    id: string;
+    sourceId: string;
+    alt: string;
+    width?: number;
+    height?: number;
+  };
   footnote?: {
     label: string;
     title: string;
@@ -65,6 +72,18 @@ export type DocumentBlockEdit =
       blockId: string;
       sourceId?: string;
       caption?: string;
+    }
+  | {
+      type: 'insert_heading';
+      beforeBlockId: string;
+      level: number;
+      text: string;
+      collapsed: boolean;
+    }
+  | {
+      type: 'set_heading_collapsed';
+      blockId: string;
+      collapsed: boolean;
     };
 
 function tableAxis(block: YMap<unknown>, property: 'rows' | 'columns') {
@@ -106,6 +125,7 @@ const editableInlineAttributes = [
   'code',
   'link',
   'footnote',
+  'inlineImage',
 ];
 
 function richTextDelta(runs: InlineRun[]) {
@@ -145,6 +165,8 @@ function richTextDelta(runs: InlineRun[]) {
   for (const insert of inserts) {
     const last = delta.at(-1);
     if (last && isDeepStrictEqual(last.attributes, insert.attributes)) {
+      if (insert.attributes?.inlineImage)
+        throw new Error('Adjacent inline images must have distinct IDs.');
       last.insert += insert.insert;
     } else {
       delta.push(insert);
@@ -240,9 +262,23 @@ function editTextRange(
       ...delta,
     ]);
   }
+  if (
+    text
+      .toDelta()
+      .some(
+        (span: Insert) =>
+          span.attributes?.inlineImage && span.insert.length !== 1
+      )
+  ) {
+    throw new Error('Adjacent inline images must have distinct IDs.');
+  }
 }
 
-function noteForImage(blocks: YMap<unknown>, afterBlockId?: string) {
+function notePlacement(
+  blocks: YMap<unknown>,
+  anchorBlockId?: string,
+  before = false
+) {
   const page = [...blocks.values()].find(
     (block): block is YMap<unknown> =>
       block instanceof YMap && block.get('sys:flavour') === 'affine:page'
@@ -259,13 +295,14 @@ function noteForImage(blocks: YMap<unknown>, afterBlockId?: string) {
       }
       const noteChildren = note.get('sys:children');
       if (!(noteChildren instanceof YArray)) continue;
-      if (!afterBlockId)
+      if (!anchorBlockId)
         return { children: noteChildren, index: noteChildren.length };
-      const index = noteChildren.toArray().indexOf(afterBlockId);
-      if (index >= 0) return { children: noteChildren, index: index + 1 };
+      const index = noteChildren.toArray().indexOf(anchorBlockId);
+      if (index >= 0)
+        return { children: noteChildren, index: before ? index : index + 1 };
     }
   }
-  throw new Error('Image placement must be in a document note.');
+  throw new Error('Block placement must be in a document note.');
 }
 
 function readText(value: unknown) {
@@ -312,7 +349,16 @@ export function readDocumentBlock(
     }
     if (cell) throw new Error('This block is not a table.');
     if (flavour === 'affine:paragraph' || flavour === 'affine:list') {
-      return { flavour, delta: readText(block.get('prop:text')) };
+      const type = block.get('prop:type');
+      const heading =
+        flavour === 'affine:paragraph' && /^h[1-6]$/.test(String(type));
+      return {
+        flavour,
+        delta: readText(block.get('prop:text')),
+        ...(heading
+          ? { type, collapsed: block.get('prop:collapsed') === true }
+          : {}),
+      };
     }
     if (flavour === 'affine:image') {
       return {
@@ -343,9 +389,32 @@ export function documentBlockUpdate(
     });
     doc.transact(() => {
       for (const edit of edits) {
+        if (edit.type === 'insert_heading') {
+          const { children, index } = notePlacement(
+            blocks,
+            edit.beforeBlockId,
+            true
+          );
+          const id = nanoid();
+          blocks.set(
+            id,
+            new YMap<unknown>([
+              ['sys:id', id],
+              ['sys:flavour', 'affine:paragraph'],
+              ['sys:version', 1],
+              ['sys:children', new YArray()],
+              ['prop:type', `h${edit.level}`],
+              ['prop:text', new Text(edit.text)],
+              ['prop:collapsed', edit.collapsed],
+            ])
+          );
+          children.insert(index, [id]);
+          inserted.push(id);
+          continue;
+        }
         if (edit.type === 'insert_image') {
           const after = edit.afterBlockId;
-          const { children, index } = noteForImage(
+          const { children, index } = notePlacement(
             blocks,
             after ? (insertedAfter.get(after) ?? after) : undefined
           );
@@ -379,6 +448,14 @@ export function documentBlockUpdate(
         const flavour = block.get('sys:flavour');
         if (edit.type === 'set_table_cell' && flavour === 'affine:table') {
           setRichText(block, tableCellKey(block, edit), edit.runs);
+        } else if (
+          edit.type === 'set_heading_collapsed' &&
+          flavour === 'affine:paragraph' &&
+          /^h[1-6]$/.test(String(block.get('prop:type')))
+        ) {
+          if ((block.get('prop:collapsed') ?? false) !== edit.collapsed) {
+            block.set('prop:collapsed', edit.collapsed);
+          }
         } else if (
           edit.type === 'set_text' &&
           (flavour === 'affine:paragraph' || flavour === 'affine:list')

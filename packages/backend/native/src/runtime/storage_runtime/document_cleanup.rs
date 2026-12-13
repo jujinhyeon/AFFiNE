@@ -1035,10 +1035,11 @@ mod tests {
     assert_eq!(partial_checkpoint.get::<Value, _>("metadata")["failedDocs"], 1);
 
     sqlx::query(
-      "UPDATE storage_reconciliation_checkpoints SET status = 'failed', metadata = '{\"parserVersion\":1}' WHERE kind \
-       = 'doc_blob_refs' AND scope = $1",
+      "UPDATE storage_reconciliation_checkpoints SET status = 'failed', metadata = $2 WHERE kind = 'doc_blob_refs' AND \
+       scope = $1",
     )
     .bind(&workspace_id)
+    .bind(serde_json::json!({ "parserVersion": super::super::doc_blob_refs::PARSER_VERSION }))
     .execute(&pool)
     .await?;
     let resumed = runtime

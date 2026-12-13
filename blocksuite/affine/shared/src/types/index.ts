@@ -47,6 +47,13 @@ export type AffineTextStyleAttributes = {
 
 export type AffineTextAttributes = AffineTextStyleAttributes & {
   link?: string | null;
+  inlineImage?: {
+    id: string;
+    sourceId: string;
+    alt: string;
+    width?: number;
+    height?: number;
+  } | null;
   reference?:
     | ({
         type: 'Subpage' | 'LinkedPage';

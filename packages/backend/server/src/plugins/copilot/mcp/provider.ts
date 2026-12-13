@@ -622,12 +622,14 @@ export class WorkspaceMcpProvider {
           if (!(await workspace.doc(docId).can('Doc.Update'))) {
             return toolError(`Doc with id ${docId} not found.`);
           }
-          const images = edits.flatMap(edit =>
-            (edit.type === 'insert_image' || edit.type === 'update_image') &&
-            edit.sourceId
-              ? [edit.sourceId]
-              : []
-          );
+          const images = edits.flatMap(edit => {
+            if ('runs' in edit) {
+              return edit.runs.flatMap(run =>
+                run.inlineImage ? [run.inlineImage.sourceId] : []
+              );
+            }
+            return 'sourceId' in edit && edit.sourceId ? [edit.sourceId] : [];
+          });
           try {
             if (images.length) {
               await workspace.assert('Workspace.Blobs.Write');

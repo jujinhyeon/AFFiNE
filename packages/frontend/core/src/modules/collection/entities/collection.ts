@@ -37,6 +37,7 @@ export class Collection extends Entity<{ id: string }> {
   name$ = this.info$.map(info => info.name);
   allowList$ = this.info$.map(info => info.allowList);
   rules$ = this.info$.map(info => info.rules);
+  view$ = this.info$.map(info => info.view);
 
   /**
    * Returns a list of document IDs that match the collection rules and allow list.
@@ -50,6 +51,7 @@ export class Collection extends Entity<{ id: string }> {
         return this.rulesService
           .watch({
             filters: info.rules.filters,
+            orderBy: info.view?.orderBy,
             extraAllowList: info.allowList,
             extraFilters: [
               {

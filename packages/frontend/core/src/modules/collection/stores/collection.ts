@@ -11,6 +11,7 @@ import { distinctUntilChanged, map, type Observable, switchMap } from 'rxjs';
 import { Array as YArray } from 'yjs';
 
 import type { FilterParams } from '../../collection-rules';
+import type { OrderByParams } from '../../collection-rules/types';
 import type { WorkspaceService } from '../../workspace';
 
 export interface CollectionInfo {
@@ -20,6 +21,11 @@ export interface CollectionInfo {
     filters: FilterParams[];
   };
   allowList: string[];
+  view?: {
+    layout: 'table' | 'list';
+    columns: { key: string; label: string }[];
+    orderBy: OrderByParams;
+  };
 }
 
 export class CollectionStore extends Store {
@@ -126,6 +132,7 @@ export class CollectionStore extends Store {
         name: info.name ?? '',
         rules: info.rules ?? { filters: [] },
         allowList: info.allowList ?? [],
+        ...(info.view ? { view: info.view } : {}),
       },
     ]);
 
@@ -171,6 +178,9 @@ export class CollectionStore extends Store {
               name: info.name ?? migratedCollectionInfo.name,
               rules: info.rules ?? migratedCollectionInfo.rules,
               allowList: info.allowList ?? migratedCollectionInfo.allowList,
+              ...((info.view ?? migratedCollectionInfo.view)
+                ? { view: info.view ?? migratedCollectionInfo.view }
+                : {}),
             },
           ]);
         });

@@ -22,6 +22,11 @@ export type CollectionEntry = {
     filters: { type: string; key: string; method: string; value?: string }[];
   };
   allowList: string[];
+  view?: {
+    layout: 'table' | 'list';
+    columns: { key: string; label: string }[];
+    orderBy: { type: 'property' | 'system'; key: string; desc?: boolean };
+  };
 };
 
 export type PinnedCollectionEntry = { collectionId: string; index: string };
@@ -101,6 +106,11 @@ function assertUnique(ids: string[]) {
 }
 
 export function isOrganizationIndex(value: string) {
+  const fractionalKey = value.length > 33 ? value.slice(0, -33) : value;
+  return isFractionalKey(value) && isFractionalKey(fractionalKey);
+}
+
+function isFractionalKey(value: string) {
   if (!/^[a-zA-Z][0-9A-Za-z]*$/.test(value)) return false;
   const head = value.charCodeAt(0);
   const integerLength = head >= 97 ? head - 95 : 92 - head;

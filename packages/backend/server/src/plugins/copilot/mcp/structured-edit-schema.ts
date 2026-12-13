@@ -2,6 +2,7 @@ import { z } from 'zod/v4';
 
 const id = z.string().min(1).max(512);
 const revision = z.string().regex(/^\d{1,16}$/);
+const sourceId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const inlineLink = z
   .string()
   .min(1)
@@ -44,18 +45,32 @@ const run = z
           .optional(),
       })
       .optional(),
+    inlineImage: z
+      .strictObject({
+        id,
+        sourceId,
+        alt: z.string().max(4096),
+        width: z.number().int().min(1).max(4096).optional(),
+        height: z.number().int().min(1).max(4096).optional(),
+      })
+      .optional(),
   })
   .refine(
     value =>
       !value.footnote || (value.text === ' ' && !value.link && !value.code),
     'A footnote occupies one space and cannot also be a link or code.'
+  )
+  .refine(
+    value =>
+      !value.inlineImage ||
+      (value.text === ' ' && !value.footnote && !value.link && !value.code),
+    'An inline image occupies one space and uses a workspace image source.'
   );
 
 const runs = z.array(run).max(200);
 const textOffset = z.number().int().nonnegative().max(4_000_000);
 const tableIndex = z.number().int().nonnegative().max(10000);
 const tableCell = z.strictObject({ row: tableIndex, column: tableIndex });
-const sourceId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const caption = z.string().max(4096);
 
 export const documentBlockEdits = z.strictObject({
@@ -93,6 +108,18 @@ export const documentBlockEdits = z.strictObject({
           afterBlockId: id.optional(),
           sourceId,
           caption: caption.optional(),
+        }),
+        z.strictObject({
+          type: z.literal('insert_heading'),
+          beforeBlockId: id,
+          level: z.number().int().min(1).max(6),
+          text: z.string().min(1).max(4096),
+          collapsed: z.boolean(),
+        }),
+        z.strictObject({
+          type: z.literal('set_heading_collapsed'),
+          blockId: id,
+          collapsed: z.boolean(),
         }),
         z
           .strictObject({
@@ -142,6 +169,27 @@ const organizationKind = z.enum([
   'pinned_collections',
 ]);
 const orderIndex = z.string().regex(/^[a-zA-Z0-9]{1,200}$/);
+const folderScope = z.strictObject({
+  folderId: id,
+  exclude: z.array(id).max(500).optional(),
+});
+const collectionFilter = z
+  .strictObject({
+    type: z.enum(['system', 'property']),
+    key: id,
+    method: z.string().min(1).max(100),
+    value: z.string().max(8192).optional(),
+  })
+  .refine(filter => {
+    if (filter.type !== 'system' || filter.key !== 'folder') return true;
+    if (filter.method !== 'direct' && filter.method !== 'descendants')
+      return false;
+    try {
+      return folderScope.safeParse(JSON.parse(filter.value ?? '')).success;
+    } catch {
+      return false;
+    }
+  }, 'Expected a folder ID and a direct or descendants method.');
 
 export const workspaceOrganizationRead = z.strictObject({
   kind: organizationKind,
@@ -173,18 +221,25 @@ export const workspaceOrganizationEdit = z.discriminatedUnion('kind', [
           id,
           name: z.string().min(1).max(512),
           rules: z.strictObject({
-            filters: z
-              .array(
-                z.strictObject({
-                  type: z.enum(['system', 'property']),
-                  key: id,
-                  method: z.string().min(1).max(100),
-                  value: z.string().max(8192).optional(),
-                })
-              )
-              .max(50),
+            filters: z.array(collectionFilter).max(50),
           }),
           allowList: z.array(id).max(5000),
+          view: z
+            .strictObject({
+              layout: z.enum(['table', 'list']),
+              columns: z
+                .array(
+                  z.strictObject({ key: id, label: z.string().min(1).max(200) })
+                )
+                .min(1)
+                .max(30),
+              orderBy: z.strictObject({
+                type: z.enum(['property', 'system']),
+                key: id,
+                desc: z.boolean().optional(),
+              }),
+            })
+            .optional(),
         })
       )
       .min(1)

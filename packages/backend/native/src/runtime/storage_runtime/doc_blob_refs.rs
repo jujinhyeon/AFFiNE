@@ -1,15 +1,18 @@
-use affine_doc_loader as doc_loader;
+use std::collections::BTreeSet;
+
+use affine_doc_loader::BlobRef;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
+use y_octo::{ReadDoc, ReadTextRun};
 
 use super::{
   CurrentDoc, RuntimeDocBlobRefsResult, RuntimeError, RuntimeResult, StorageRuntime, load_current_doc,
   load_workspace_live_doc_ids, napi_error,
 };
 
-const PARSER_VERSION: i32 = 1;
+pub(super) const PARSER_VERSION: i32 = 2;
 
-type ExtractedRef = doc_loader::BlobRef;
+type ExtractedRef = BlobRef;
 
 #[derive(Default)]
 struct ProjectionState {
@@ -151,16 +154,96 @@ async fn purge_removed_doc_refs(pool: &PgPool, workspace_id: &str, current_doc_i
 }
 
 fn extract_refs(blob: Vec<u8>) -> RuntimeResult<Vec<ExtractedRef>> {
-  doc_loader::get_blob_refs_from_binary(blob)
-    .map_err(|err| RuntimeError::invalid_state(format!("Doc blob refs parse failed: {err}")))
+  if blob.is_empty() || blob == [0, 0] {
+    return Err(RuntimeError::invalid_state(
+      "Doc blob refs parse failed: Empty document",
+    ));
+  }
+  let doc = ReadDoc::from_full_update_v1(blob)
+    .map_err(|err| RuntimeError::invalid_state(format!("Doc blob refs parse failed: {err}")))?;
+  let Some(blocks) = doc.map("blocks") else {
+    return Ok(Vec::new());
+  };
+  let mut refs = Vec::new();
+  for (_, value) in blocks.iter() {
+    let Some(block) = value.as_map() else { continue };
+    let string_prop = |key| block.get(key)?.as_any()?.as_str();
+    let (Some(block_id), Some(flavour)) = (string_prop("sys:id"), string_prop("sys:flavour")) else {
+      continue;
+    };
+    let mut keys = BTreeSet::new();
+    if matches!(flavour, "affine:image" | "affine:attachment") {
+      keys.extend(string_prop("prop:sourceId"));
+    }
+    for (key, value) in block.iter() {
+      if key != "prop:text" && !(key.starts_with("prop:cells.") && key.ends_with(".text")) {
+        continue;
+      }
+      let Some(text) = value.as_text() else { continue };
+      let mut source_id = None;
+      for run in text.runs() {
+        match run {
+          ReadTextRun::Format {
+            key: "inlineImage",
+            value,
+          } => {
+            source_id = value.get("sourceId").and_then(|id| id.as_str());
+          }
+          ReadTextRun::Text(_) | ReadTextRun::Embed(_) => keys.extend(source_id),
+          _ => {}
+        }
+      }
+    }
+    refs.extend(keys.into_iter().map(|key| BlobRef {
+      blob_key: key.to_string(),
+      block_id: block_id.to_string(),
+      flavour: flavour.to_string(),
+    }));
+  }
+  Ok(refs)
 }
 
 #[cfg(test)]
 mod tests {
+  use affine_doc_loader as doc_loader;
   use chrono::Utc;
-  use y_octo::Doc;
+  use y_octo::{Any, Doc, TextDeltaOp, TextInsert};
 
   use super::*;
+
+  #[test]
+  fn doc_blob_refs_include_visible_inline_images_in_table_cells() {
+    let doc = Doc::default();
+    let mut blocks = doc.get_or_create_map("blocks").unwrap();
+    let mut table = doc.create_map().unwrap();
+    table.insert("sys:id".into(), "table").unwrap();
+    table.insert("sys:flavour".into(), "affine:table").unwrap();
+    for cell in ["prop:cells.r:c1.text", "prop:cells.r:c2.text"] {
+      let mut text = doc.create_text().unwrap();
+      text
+        .apply_delta(&[TextDeltaOp::Insert {
+          insert: TextInsert::Text(" ".into()),
+          format: Some(
+            [(
+              "inlineImage".into(),
+              Any::from(serde_json::json!({"sourceId":"image-key","id":cell})),
+            )]
+            .into(),
+          ),
+        }])
+        .unwrap();
+      table.insert(cell.into(), text).unwrap();
+    }
+    blocks.insert("table".into(), table).unwrap();
+    assert_eq!(
+      extract_refs(doc.encode_update_v1().unwrap()).unwrap(),
+      vec![BlobRef {
+        blob_key: "image-key".into(),
+        block_id: "table".into(),
+        flavour: "affine:table".into(),
+      }]
+    );
+  }
 
   #[test]
   fn doc_blob_refs_projection_semantics() {

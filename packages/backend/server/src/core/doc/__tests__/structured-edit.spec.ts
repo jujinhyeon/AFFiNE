@@ -128,6 +128,76 @@ test('images use an existing note and can be updated without changing their ID',
   });
 });
 
+test('inline images preserve adjacent text and image attributes in a table cell', t => {
+  const { doc } = fixture();
+  t.teardown(() => doc.destroy());
+  const inlineImage = {
+    id: 'inline-picture',
+    sourceId: 'picture-blob',
+    alt: 'Illustration',
+    width: 52,
+    height: 52,
+  };
+  const result = documentBlockUpdate(encodeStateAsUpdate(doc), [
+    {
+      type: 'set_table_cell',
+      blockId: 'table',
+      row: 0,
+      column: 0,
+      runs: [
+        { text: ' ', inlineImage },
+        { text: ' Label', bold: true },
+      ],
+    },
+  ]);
+  applyUpdate(doc, result.update);
+  t.deepEqual(
+    readDocumentBlock(encodeStateAsUpdate(doc), 'table', { row: 0, column: 0 }),
+    {
+      flavour: 'affine:table',
+      row: 0,
+      column: 0,
+      delta: [
+        { insert: ' ', attributes: { inlineImage } },
+        { insert: ' Label', attributes: { bold: true } },
+      ],
+    }
+  );
+});
+
+test('headings can fold existing siblings and retain their IDs on update', t => {
+  const { doc, noteChildren } = fixture();
+  t.teardown(() => doc.destroy());
+  const result = documentBlockUpdate(encodeStateAsUpdate(doc), [
+    {
+      type: 'insert_heading',
+      beforeBlockId: 'paragraph',
+      level: 3,
+      text: 'Details',
+      collapsed: true,
+    },
+  ]);
+  applyUpdate(doc, result.update);
+  const [blockId] = result.inserted;
+  t.deepEqual(noteChildren.toArray(), [blockId, 'paragraph', 'table']);
+  t.deepEqual(readDocumentBlock(encodeStateAsUpdate(doc), blockId), {
+    flavour: 'affine:paragraph',
+    type: 'h3',
+    collapsed: true,
+    delta: [{ insert: 'Details' }],
+  });
+  applyUpdate(
+    doc,
+    documentBlockUpdate(encodeStateAsUpdate(doc), [
+      { type: 'set_heading_collapsed', blockId, collapsed: false },
+    ]).update
+  );
+  t.deepEqual(noteChildren.toArray(), [blockId, 'paragraph', 'table']);
+  t.like(readDocumentBlock(encodeStateAsUpdate(doc), blockId), {
+    collapsed: false,
+  });
+});
+
 test('formatting unchanged text preserves an existing native page reference', t => {
   const { doc, paragraph } = fixture();
   t.teardown(() => doc.destroy());
