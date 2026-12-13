@@ -189,10 +189,6 @@ const organizationKind = z.enum([
   'pinned_collections',
 ]);
 const orderIndex = z.string().regex(/^[a-zA-Z0-9]{1,200}$/);
-const folderScope = z.strictObject({
-  folderId: id,
-  exclude: z.array(id).max(500).optional(),
-});
 const collectionFilter = z
   .strictObject({
     type: z.enum(['system', 'property']),
@@ -200,20 +196,10 @@ const collectionFilter = z
     method: z.string().min(1).max(100),
     value: z.string().max(8192).optional(),
   })
-  .refine(filter => {
-    if (filter.type !== 'system' || filter.key !== 'folder') return true;
-    if (filter.method !== 'direct' && filter.method !== 'descendants')
-      return false;
-    try {
-      return folderScope.safeParse(JSON.parse(filter.value ?? '')).success;
-    } catch {
-      return false;
-    }
-  }, 'Expected a folder ID and a direct or descendants method.');
-const legacyCollectionFilter = collectionFilter.refine(
-  filter => filter.type !== 'system' || filter.key !== 'folder',
-  'Save folder filters in the collection view query.'
-);
+  .refine(
+    filter => filter.type !== 'system' || filter.key !== 'folder',
+    'Save folder documents in the collection document list.'
+  );
 
 export const workspaceOrganizationRead = z.strictObject({
   kind: organizationKind,
@@ -249,31 +235,9 @@ export const workspaceOrganizationEdit = z.discriminatedUnion('kind', [
           id,
           name: z.string().min(1).max(512),
           rules: z.strictObject({
-            filters: z.array(legacyCollectionFilter).max(50),
+            filters: z.array(collectionFilter).max(50),
           }),
           allowList: z.array(id).max(5000),
-          view: z
-            .strictObject({
-              layout: z.enum(['table', 'list']),
-              columns: z
-                .array(
-                  z.strictObject({ key: id, label: z.string().min(1).max(200) })
-                )
-                .min(1)
-                .max(30),
-              orderBy: z.strictObject({
-                type: z.enum(['property', 'system']),
-                key: id,
-                desc: z.boolean().optional(),
-              }),
-              query: z
-                .strictObject({
-                  filters: z.array(collectionFilter).min(1).max(50),
-                  fallbackDocIds: z.array(id).max(5000),
-                })
-                .optional(),
-            })
-            .optional(),
         })
       )
       .min(1)

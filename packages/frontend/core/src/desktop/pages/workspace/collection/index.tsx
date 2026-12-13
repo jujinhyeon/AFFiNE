@@ -1,6 +1,5 @@
 import { FlexWrapper } from '@affine/component';
 import { EmptyCollectionDetail } from '@affine/core/components/affine/empty/collection-detail';
-import { CollectionTable } from '@affine/core/components/explorer/collection-table';
 import {
   createDocExplorerContext,
   DocExplorerContext,
@@ -54,21 +53,6 @@ export const CollectionDetail = ({
   const orderBy = useLiveData(explorerContextValue.orderBy$);
   const rules = useLiveData(collection.rules$);
   const allowList = useLiveData(collection.allowList$);
-  const savedView = useLiveData(collection.view$);
-  const groups = useLiveData(explorerContextValue.groups$);
-
-  useEffect(() => {
-    if (!savedView) return;
-    explorerContextValue.displayPreference$.next({
-      ...explorerContextValue.displayPreference$.value,
-      view: 'list',
-      groupBy: undefined,
-      orderBy: savedView.orderBy,
-      displayProperties: savedView.columns
-        .filter(column => column.key !== 'title')
-        .map(column => column.key),
-    });
-  }, [explorerContextValue, savedView]);
 
   const handleDisplayPreferenceChange = useCallback(
     (displayPreference: ExplorerDisplayPreference) => {
@@ -131,15 +115,7 @@ export const CollectionDetail = ({
         <FlexWrapper flexDirection="column" alignItems="stretch" width="100%">
           <CollectionListHeader collection={collection} />
           <div className={styles.scrollArea}>
-            {savedView?.layout === 'table' &&
-            displayPreference.view === 'list' ? (
-              <CollectionTable
-                rows={groups.flatMap(group => group.items)}
-                columns={savedView.columns}
-              />
-            ) : (
-              <DocsExplorer disableMultiDelete={!isAdmin && !isOwner} />
-            )}
+            <DocsExplorer disableMultiDelete={!isAdmin && !isOwner} />
           </div>
         </FlexWrapper>
       </ViewBody>
@@ -176,17 +152,16 @@ export const Component = function CollectionPage() {
     return;
   }, [collection, globalContext, isActiveView]);
 
-  const rules = useLiveData(collection?.rules$);
-  const allowList = useLiveData(collection?.allowList$);
+  const info = useLiveData(collection?.info$);
 
   if (!collection) {
     return <PageNotFound />;
   }
   const inner =
-    allowList?.length === 0 && rules?.filters.length === 0 ? (
+    info?.allowList.length === 0 && info?.rules.filters.length === 0 ? (
       <Placeholder collection={collection} />
     ) : (
-      <CollectionDetail key={collection.id} collection={collection} />
+      <CollectionDetail collection={collection} />
     );
 
   return (

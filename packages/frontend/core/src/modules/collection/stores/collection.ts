@@ -7,17 +7,10 @@ import {
 } from '@toeverything/infra';
 import dayjs from 'dayjs';
 import { nanoid } from 'nanoid';
-import {
-  combineLatest,
-  distinctUntilChanged,
-  map,
-  type Observable,
-  switchMap,
-} from 'rxjs';
-import { Array as YArray, Map as YMap } from 'yjs';
+import { distinctUntilChanged, map, type Observable, switchMap } from 'rxjs';
+import { Array as YArray } from 'yjs';
 
 import type { FilterParams } from '../../collection-rules';
-import type { OrderByParams } from '../../collection-rules/types';
 import type { WorkspaceService } from '../../workspace';
 
 export interface CollectionInfo {
@@ -27,22 +20,6 @@ export interface CollectionInfo {
     filters: FilterParams[];
   };
   allowList: string[];
-  view?: {
-    layout: 'table' | 'list';
-    columns: { key: string; label: string }[];
-    orderBy: OrderByParams;
-    query?: { filters: FilterParams[]; fallbackDocIds: string[] };
-  };
-}
-
-export function getCollectionMembership(info: CollectionInfo) {
-  const query = info.view?.query;
-  if (!query) return info;
-  const fallback = new Set(query.fallbackDocIds);
-  return {
-    rules: { filters: [...info.rules.filters, ...query.filters] },
-    allowList: info.allowList.filter(id => !fallback.has(id)),
-  };
 }
 
 export class CollectionStore extends Store {
@@ -56,18 +33,6 @@ export class CollectionStore extends Store {
 
   private get workspaceSettingYMap() {
     return this.rootYDoc.getMap('setting');
-  }
-
-  private saveCollectionView(
-    id: string,
-    view: NonNullable<CollectionInfo['view']>
-  ) {
-    let views = this.workspaceSettingYMap.get('collectionViews');
-    if (!(views instanceof YMap)) {
-      views = new YMap();
-      this.workspaceSettingYMap.set('collectionViews', views);
-    }
-    (views as YMap<NonNullable<CollectionInfo['view']>>).set(id, view);
   }
 
   watchCollectionDataReady() {
@@ -117,7 +82,7 @@ export class CollectionStore extends Store {
   }
 
   watchCollectionInfo(id: string): Observable<CollectionInfo | null> {
-    const record$ = yjsGetPath(this.workspaceSettingYMap, 'collections').pipe(
+    return yjsGetPath(this.workspaceSettingYMap, 'collections').pipe(
       switchMap(yjsObserve),
       map(meta => {
         if (meta instanceof YArray) {
@@ -141,17 +106,6 @@ export class CollectionStore extends Store {
         }
       })
     );
-    const view$ = yjsGetPath(this.workspaceSettingYMap, 'collectionViews').pipe(
-      switchMap(yjsObserveDeep),
-      map(views =>
-        views instanceof YMap
-          ? (views.get(id) as CollectionInfo['view'])
-          : undefined
-      )
-    );
-    return combineLatest([record$, view$]).pipe(
-      map(([record, view]) => (record && view ? { ...record, view } : record))
-    );
   }
 
   createCollection(info: Partial<Omit<CollectionInfo, 'id'>>) {
@@ -166,17 +120,14 @@ export class CollectionStore extends Store {
       this.rootYDoc.getMap('setting').set('collections', yArray);
     }
 
-    this.rootYDoc.transact(() => {
-      yArray.push([
-        {
-          id,
-          name: info.name ?? '',
-          rules: info.rules ?? { filters: [] },
-          allowList: info.allowList ?? [],
-        },
-      ]);
-      if (info.view) this.saveCollectionView(id, info.view);
-    });
+    yArray.push([
+      {
+        id: id,
+        name: info.name ?? '',
+        rules: info.rules ?? { filters: [] },
+        allowList: info.allowList ?? [],
+      },
+    ]);
 
     return id;
   }
@@ -193,11 +144,7 @@ export class CollectionStore extends Store {
     for (let i = 0; i < yArray.length; i++) {
       const collection = yArray.get(i);
       if (collection.id === id) {
-        this.rootYDoc.transact(() => {
-          yArray.delete(i);
-          const views = this.workspaceSettingYMap.get('collectionViews');
-          if (views instanceof YMap) views.delete(id);
-        });
+        yArray.delete(i);
         return;
       }
     }
@@ -218,16 +165,12 @@ export class CollectionStore extends Store {
         this.rootYDoc.transact(() => {
           yArray.delete(collectionIndex, 1);
           const migratedCollectionInfo = this.migrateCollectionInfo(collection);
-          if (info.view) this.saveCollectionView(id, info.view);
           yArray.insert(collectionIndex, [
             {
               id: collection.id,
               name: info.name ?? migratedCollectionInfo.name,
               rules: info.rules ?? migratedCollectionInfo.rules,
               allowList: info.allowList ?? migratedCollectionInfo.allowList,
-              ...(!info.view && migratedCollectionInfo.view
-                ? { view: migratedCollectionInfo.view }
-                : {}),
             },
           ]);
         });

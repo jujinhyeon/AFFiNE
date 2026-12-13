@@ -3,11 +3,7 @@ import { uniq } from 'lodash-es';
 import { map, switchMap } from 'rxjs';
 
 import type { CollectionRulesService } from '../../collection-rules';
-import {
-  type CollectionInfo,
-  type CollectionStore,
-  getCollectionMembership,
-} from '../stores/collection';
+import type { CollectionInfo, CollectionStore } from '../stores/collection';
 
 export class Collection extends Entity<{ id: string }> {
   constructor(
@@ -39,9 +35,8 @@ export class Collection extends Entity<{ id: string }> {
   );
 
   name$ = this.info$.map(info => info.name);
-  allowList$ = this.info$.map(info => getCollectionMembership(info).allowList);
-  rules$ = this.info$.map(info => getCollectionMembership(info).rules);
-  view$ = this.info$.map(info => info.view);
+  allowList$ = this.info$.map(info => info.allowList);
+  rules$ = this.info$.map(info => info.rules);
 
   /**
    * Returns a list of document IDs that match the collection rules and allow list.
@@ -52,12 +47,10 @@ export class Collection extends Entity<{ id: string }> {
   watch() {
     return this.info$.pipe(
       switchMap(info => {
-        const { rules, allowList } = getCollectionMembership(info);
         return this.rulesService
           .watch({
-            filters: rules.filters,
-            orderBy: info.view?.orderBy,
-            extraAllowList: allowList,
+            filters: info.rules.filters,
+            extraAllowList: info.allowList,
             extraFilters: [
               {
                 type: 'system',
@@ -83,24 +76,8 @@ export class Collection extends Entity<{ id: string }> {
   }
 
   addDoc(...docIds: string[]) {
-    const { view, allowList } = this.info$.value;
-    const query = view?.query;
-    const explicit = new Set(docIds);
     this.store.updateCollectionInfo(this.id, {
-      allowList: uniq([...allowList, ...docIds]),
-      ...(query && view
-        ? {
-            view: {
-              ...view,
-              query: {
-                ...query,
-                fallbackDocIds: query.fallbackDocIds.filter(
-                  id => !explicit.has(id)
-                ),
-              },
-            },
-          }
-        : {}),
+      allowList: uniq([...this.info$.value.allowList, ...docIds]),
     });
   }
 

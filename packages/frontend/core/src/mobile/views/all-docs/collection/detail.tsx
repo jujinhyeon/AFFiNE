@@ -3,7 +3,6 @@ import {
   EmptyCollectionDetail,
   EmptyDocs,
 } from '@affine/core/components/affine/empty';
-import { CollectionTable } from '@affine/core/components/explorer/collection-table';
 import {
   createDocExplorerContext,
   DocExplorerContext,
@@ -42,21 +41,9 @@ const CollectionDocs = ({ collection }: { collection: Collection }) => {
     })
   );
   const groups = useLiveData(explorerContextValue.groups$);
-  const view = useLiveData(collection.view$);
   const isEmpty =
     groups.length === 0 ||
     (groups.length && groups.every(group => !group.items.length));
-
-  useEffect(() => {
-    const preferences = explorerContextValue.displayPreference$;
-    preferences.next({
-      ...preferences.value,
-      view: view?.layout === 'list' ? 'list' : 'masonry',
-      displayProperties: view
-        ? view.columns.filter(column => column.key !== 'title').map(c => c.key)
-        : ['createdAt', 'updatedAt', 'tags'],
-    });
-  }, [view, explorerContextValue.displayPreference$]);
 
   useEffect(() => {
     const subscription = collection.watch().subscribe({
@@ -82,15 +69,6 @@ const CollectionDocs = ({ collection }: { collection: Collection }) => {
     );
   }
 
-  if (view?.layout === 'table') {
-    return (
-      <CollectionTable
-        rows={groups.flatMap(group => group.items)}
-        columns={view.columns}
-      />
-    );
-  }
-
   return (
     <DocExplorerContext.Provider value={explorerContextValue}>
       <DocsExplorer masonryItemWidthMin={150} />
@@ -103,9 +81,8 @@ export const CollectionDetail = ({
 }: {
   collection: Collection;
 }) => {
-  const rules = useLiveData(collection.rules$);
-  const allowList = useLiveData(collection.allowList$);
-  if (allowList.length === 0 && rules.filters.length === 0) {
+  const info = useLiveData(collection.info$);
+  if (info.allowList.length === 0 && info.rules.filters.length === 0) {
     return (
       <Page header={<DetailHeader collection={collection} />}>
         <div style={{ flexGrow: 1 }}>

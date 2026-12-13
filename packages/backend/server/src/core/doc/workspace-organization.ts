@@ -27,19 +27,11 @@ type CollectionRules = {
   filters: { type: string; key: string; method: string; value?: string }[];
 };
 
-type CollectionView = {
-  layout: 'table' | 'list';
-  columns: { key: string; label: string }[];
-  orderBy: { type: 'property' | 'system'; key: string; desc?: boolean };
-  query?: CollectionRules & { fallbackDocIds: string[] };
-};
-
 export type CollectionEntry = {
   id: string;
   name: string;
   rules: CollectionRules;
   allowList: string[];
-  view?: CollectionView;
 };
 
 export type PinnedCollectionEntry = { collectionId: string; index: string };
@@ -139,15 +131,7 @@ function collectionArray(doc: Doc) {
   if (value === undefined) return undefined;
   if (!(value instanceof YArray))
     throw new Error('Collection list has an invalid format.');
-  return value as YArray<CollectionEntry>;
-}
-
-function collectionViews(doc: Doc) {
-  const value = doc.getMap('setting').get('collectionViews');
-  if (value === undefined) return undefined;
-  if (!(value instanceof YMap))
-    throw new Error('Collection views have an invalid format.');
-  return value as YMap<CollectionView>;
+  return value as YArray<CollectionEntry & { view?: unknown }>;
 }
 
 function activeRows(doc: Doc) {
@@ -165,14 +149,10 @@ export function readOrganization(
   try {
     if (snapshot.length) applyUpdate(doc, snapshot);
     if (kind === 'collections') {
-      const views = collectionViews(doc);
       return (
         collectionArray(doc)
           ?.toArray()
-          .map(entry => {
-            const view = views?.get(entry.id);
-            return view ? { ...entry, view } : entry;
-          }) ?? []
+          .map(({ view: _, ...entry }) => entry) ?? []
       );
     }
     return activeRows(doc).map(([, row]) => row);
@@ -259,12 +239,13 @@ export function updateOrganization(
     doc.transact(() => {
       if (edit.kind === 'collections') {
         assertUnique(edit.entries.map(entry => entry.id));
+        const setting = doc.getMap('setting');
+        const legacyViews = setting.get('collectionViews');
         let entries = collectionArray(doc);
         if (!entries) {
           entries = new YArray<CollectionEntry>();
-          doc.getMap('setting').set('collections', entries);
+          setting.set('collections', entries);
         }
-        let views = collectionViews(doc);
         for (const entry of edit.entries) {
           assertUnique(entry.allowList);
           if (entry.allowList.some(id => !targets.docs.has(id))) {
@@ -272,35 +253,28 @@ export function updateOrganization(
               `Collection ${entry.id} references a missing document.`
             );
           }
-          const { view, ...record } = entry;
-          if (view) {
-            if (view.query) assertUnique(view.query.fallbackDocIds);
-            if (!views) {
-              views = new YMap<CollectionView>();
-              doc.getMap('setting').set('collectionViews', views);
-            }
-            if (!isDeepStrictEqual(views.get(entry.id), view))
-              views.set(entry.id, view);
-          }
           const current = entries
             .toArray()
             .findIndex(row => row.id === entry.id);
           if (current < 0) {
-            entries.push([record]);
+            entries.push([entry]);
           } else {
             const previous = entries.get(current);
             const next = {
               ...previous,
-              ...record,
-              rules: { ...previous.rules, ...record.rules },
+              ...entry,
+              rules: { ...previous.rules, ...entry.rules },
             };
-            if (view) delete next.view;
+            delete next.view;
             if (!isDeepStrictEqual(previous, next)) {
               entries.delete(current, 1);
               entries.insert(current, [next]);
             }
           }
+          if (legacyViews instanceof YMap) legacyViews.delete(entry.id);
         }
+        if (legacyViews instanceof YMap && legacyViews.size === 0)
+          setting.delete('collectionViews');
         return;
       }
 

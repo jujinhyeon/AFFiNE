@@ -2,7 +2,6 @@ import { Service } from '@toeverything/infra';
 import {
   catchError,
   combineLatest,
-  defer,
   distinctUntilChanged,
   map,
   type Observable,
@@ -74,7 +73,7 @@ export class CollectionRulesService extends Service {
                   error: new Error(`Unsupported filter type: ${filter.type}`),
                 });
               }
-              return defer(() => provider.filter$(filter)).pipe(
+              return provider.filter$(filter).pipe(
                 distinctUntilChanged((prev, curr) => {
                   return prev.isSubsetOf(curr) && curr.isSubsetOf(prev);
                 }),
