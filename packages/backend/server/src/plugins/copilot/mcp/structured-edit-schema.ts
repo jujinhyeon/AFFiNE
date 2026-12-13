@@ -135,3 +135,67 @@ export const documentBlockRead = z.strictObject({
   blockId: id,
   cell: tableCell.optional(),
 });
+
+const organizationKind = z.enum([
+  'folders',
+  'collections',
+  'pinned_collections',
+]);
+const orderIndex = z.string().regex(/^[a-zA-Z0-9]{1,200}$/);
+
+export const workspaceOrganizationRead = z.strictObject({
+  kind: organizationKind,
+});
+
+export const workspaceOrganizationEdit = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('folders'),
+    baseRevision: revision,
+    entries: z
+      .array(
+        z.strictObject({
+          id,
+          parentId: id.nullable(),
+          type: z.enum(['folder', 'doc', 'tag', 'collection']),
+          data: z.string().min(1).max(512),
+          index: orderIndex,
+        })
+      )
+      .min(1)
+      .max(250),
+  }),
+  z.strictObject({
+    kind: z.literal('collections'),
+    baseRevision: revision,
+    entries: z
+      .array(
+        z.strictObject({
+          id,
+          name: z.string().min(1).max(512),
+          rules: z.strictObject({
+            filters: z
+              .array(
+                z.strictObject({
+                  type: z.enum(['system', 'property']),
+                  key: id,
+                  method: z.string().min(1).max(100),
+                  value: z.string().max(8192).optional(),
+                })
+              )
+              .max(50),
+          }),
+          allowList: z.array(id).max(5000),
+        })
+      )
+      .min(1)
+      .max(50),
+  }),
+  z.strictObject({
+    kind: z.literal('pinned_collections'),
+    baseRevision: revision,
+    entries: z
+      .array(z.strictObject({ collectionId: id, index: orderIndex }))
+      .min(1)
+      .max(250),
+  }),
+]);

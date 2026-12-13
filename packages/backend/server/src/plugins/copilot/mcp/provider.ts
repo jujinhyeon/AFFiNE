@@ -12,6 +12,8 @@ import {
   documentBlockRead,
   documentEmojiEdit,
   documentTemplateEdit,
+  workspaceOrganizationEdit,
+  workspaceOrganizationRead,
 } from './structured-edit-schema';
 import { mcpUploadFile, McpUploadService } from './upload';
 import { mcpWritesAvailable, requiresMcpWriteRevision } from './write-policy';
@@ -322,9 +324,89 @@ export class WorkspaceMcpProvider {
       },
     });
 
-    const tools = [readDocument, docSearch, readBlock];
+    const readOrganization = defineTool({
+      name: 'read_workspace_organization',
+      title: 'Read Workspace Organization',
+      description:
+        'Read folders, collections or pinned collections with a revision. Requires workspace administration access.',
+      parser: workspaceOrganizationRead,
+      inputSchema: toJSONSchema(workspaceOrganizationRead, {
+        target: 'draft-7',
+      }),
+      execute: async ({ kind }, options) => {
+        if (
+          !(await this.ac
+            .user(userId)
+            .workspace(workspaceId)
+            .can('Workspace.Settings.Update'))
+        ) {
+          return toolError('Workspace administration access required.');
+        }
+        const aborted = abortIfNeeded(options.signal);
+        if (aborted) return aborted;
+        const result = await this.writer.getWorkspaceOrganization(
+          workspaceId,
+          kind
+        );
+        return toolText(JSON.stringify(result));
+      },
+    });
+
+    const tools = [readDocument, docSearch, readBlock, readOrganization];
 
     if (accessMode === McpAccessMode.READ_WRITE && mcpWritesAvailable()) {
+      tools.push(
+        defineTool({
+          name: 'update_workspace_organization',
+          title: 'Update Workspace Organization',
+          description:
+            'Create or update specified folders, collections or pinned collections at an exact revision. Other entries are preserved.',
+          parser: workspaceOrganizationEdit,
+          inputSchema: toJSONSchema(workspaceOrganizationEdit, {
+            target: 'draft-7',
+          }),
+          execute: async ({ baseRevision, ...edit }, options) => {
+            if (
+              !(await this.ac
+                .user(userId)
+                .workspace(workspaceId)
+                .can('Workspace.Settings.Update'))
+            ) {
+              return toolError('Workspace administration access required.');
+            }
+            const aborted = abortIfNeeded(options.signal);
+            if (aborted) return aborted;
+            try {
+              const result = await this.writer.updateWorkspaceOrganization(
+                workspaceId,
+                edit,
+                userId,
+                baseRevision
+              );
+              if (!result.success) {
+                return toolError(
+                  JSON.stringify({
+                    code: 'REVISION_CONFLICT',
+                    currentRevision: result.currentRevision,
+                  })
+                );
+              }
+              return toolText(
+                JSON.stringify({
+                  success: true,
+                  revision: result.currentRevision,
+                })
+              );
+            } catch (error) {
+              return toolError(
+                error instanceof Error
+                  ? error.message
+                  : 'Failed to update workspace organization.'
+              );
+            }
+          },
+        })
+      );
       if (requiresMcpWriteRevision() && credentialId) {
         const requestUpload = defineTool({
           name: 'request_upload',
