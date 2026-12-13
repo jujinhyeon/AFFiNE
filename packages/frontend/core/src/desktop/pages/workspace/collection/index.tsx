@@ -185,7 +185,7 @@ export const Component = function CollectionPage() {
     info?.allowList.length === 0 && info?.rules.filters.length === 0 ? (
       <Placeholder collection={collection} />
     ) : (
-      <CollectionDetail collection={collection} />
+      <CollectionDetail key={collection.id} collection={collection} />
     );
 
   return (

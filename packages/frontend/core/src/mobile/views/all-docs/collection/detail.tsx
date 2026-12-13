@@ -52,6 +52,9 @@ const CollectionDocs = ({ collection }: { collection: Collection }) => {
     preferences.next({
       ...preferences.value,
       view: view?.layout === 'list' ? 'list' : 'masonry',
+      displayProperties: view
+        ? view.columns.filter(column => column.key !== 'title').map(c => c.key)
+        : ['createdAt', 'updatedAt', 'tags'],
     });
   }, [view, explorerContextValue.displayPreference$]);
 
