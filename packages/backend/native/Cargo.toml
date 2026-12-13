@@ -38,6 +38,7 @@ mp4parse = { workspace = true }
 napi = { workspace = true, features = ["async", "serde-json"] }
 napi-derive = { workspace = true }
 p256 = { workspace = true }
+pulldown-cmark = { workspace = true }
 rand = { workspace = true }
 reqwest = { version = "0.13.4", default-features = false, features = [
   "rustls",
@@ -77,7 +78,7 @@ url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 v_htmlescape = { workspace = true }
 webpki-roots = "1.0"
-y-octo = { workspace = true, features = ["large_refs"] }
+y-octo = { workspace = true, features = ["large_refs", "serde_json"] }
 zeroize = { workspace = true }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]

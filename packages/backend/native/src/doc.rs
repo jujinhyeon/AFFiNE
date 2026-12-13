@@ -9,6 +9,8 @@ use affine_doc_loader::{
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
+mod footnotes;
+
 #[napi(object)]
 pub struct NativeMarkdownResult {
   pub title: String,
@@ -323,7 +325,7 @@ pub fn parse_doc_to_markdown(
   doc_url_prefix: Option<String>,
 ) -> Result<NativeMarkdownResult> {
   let result = map_napi_err(
-    doc_loader::parse_doc_to_markdown(doc_bin.into(), doc_id, ai_editable.unwrap_or(false), doc_url_prefix),
+    footnotes::read(doc_bin.into(), doc_id, ai_editable.unwrap_or(false), doc_url_prefix),
     Status::GenericFailure,
   )?;
   Ok(result.into())
@@ -350,7 +352,7 @@ pub fn read_all_doc_ids_from_root_doc(doc_bin: Buffer, include_trash: Option<boo
 #[napi]
 pub fn create_doc_with_markdown(title: String, markdown: String, doc_id: String) -> Result<Buffer> {
   let result = map_napi_err(
-    doc_loader::build_full_doc(&title, &markdown, &doc_id),
+    footnotes::create(&title, &markdown, &doc_id),
     Status::GenericFailure,
   )?;
   Ok(Buffer::from(result))
@@ -369,7 +371,7 @@ pub fn create_doc_with_markdown(title: String, markdown: String, doc_id: String)
 #[napi]
 pub fn update_doc_with_markdown(existing_binary: Buffer, new_markdown: String, doc_id: String) -> Result<Buffer> {
   let result = map_napi_err(
-    doc_loader::update_doc(&existing_binary, &new_markdown, &doc_id),
+    footnotes::update(&existing_binary, &new_markdown, &doc_id),
     Status::GenericFailure,
   )?;
   Ok(Buffer::from(result))

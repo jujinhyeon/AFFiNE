@@ -270,6 +270,7 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "p256",
+ "pulldown-cmark 0.13.1",
  "rand 0.9.4",
  "rayon",
  "reqwest",
