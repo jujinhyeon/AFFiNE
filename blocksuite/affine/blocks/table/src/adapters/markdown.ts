@@ -8,7 +8,8 @@ import {
   type BlockMarkdownAdapterMatcher,
   type MarkdownAST,
 } from '@blocksuite/affine-shared/adapters';
-import { getAssetName, nanoid } from '@blocksuite/store';
+import type { AffineTextAttributes } from '@blocksuite/affine-shared/types';
+import { type DeltaInsert, getAssetName, nanoid } from '@blocksuite/store';
 import type { PhrasingContent, TableRow } from 'mdast';
 
 import { parseTableFromMarkdown, processTable } from './utils';
@@ -59,7 +60,8 @@ export const tableBlockMarkdownAdapterMatcher: BlockMarkdownAdapterMatcher = {
         const resultRow: TableRow = { type: 'tableRow', children: [] };
         for (const cell of row.cells) {
           const children: PhrasingContent[] = [];
-          for (const delta of cell.value.delta) {
+          const deltas: DeltaInsert<AffineTextAttributes>[] = cell.value.delta;
+          for (const delta of deltas) {
             const image = delta.attributes?.inlineImage;
             if (!image || !assets) {
               children.push(...deltaConverter.deltaToAST([delta]));
