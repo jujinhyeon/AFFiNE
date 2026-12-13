@@ -49,6 +49,8 @@ Codex와 Claude Code에서 `node tools/home-mcp/bridge.mjs <설정 파일>`을 �
 
 템플릿을 등록하거나 해제하려면 `read_document`에 `includeTemplate: true`를 넣는다. 읽은 `templateRevision`과 설정할 `isTemplate` 값을 `set_document_template`에 전달한다. 문서를 여러 개 복제하는 동작은 각 문서의 템플릿 속성과 별개다.
 
+문서의 탐색기 아이콘을 이모지로 지정하려면 `read_document`에 `includeIcon: true`를 넣는다. 읽은 `iconRevision`과 이모지 하나를 `set_document_emoji`에 전달한다.
+
 `request_upload`는 파일의 이름, 바이트 수, SHA-256을 받는다. 결과의 URL에 `PUT`으로 파일을 보낸다. 요청에 기존 MCP 토큰의 `Authorization`, `Content-Type: application/octet-stream`, `X-Affine-Upload-Ticket` 헤더를 넣는다. 업로드 응답의 파일 URL을 문서에 추가한다.
 
 자체 호스팅 서버에서 쓰기를 켜려면 `AFFINE_MCP_WRITE_ENABLED=true`와 워크스페이스별 읽기·쓰기 토큰이 필요하다.

@@ -10,6 +10,7 @@ import { DocumentRetrievalService } from '../retrieval/document';
 import {
   documentBlockEdits,
   documentBlockRead,
+  documentEmojiEdit,
   documentTemplateEdit,
 } from './structured-edit-schema';
 import { mcpUploadFile, McpUploadService } from './upload';
@@ -139,6 +140,7 @@ export class WorkspaceMcpProvider {
         includeRevision: z.boolean().optional(),
         includeBlockIds: z.boolean().optional(),
         includeTemplate: z.boolean().optional(),
+        includeIcon: z.boolean().optional(),
       }),
       inputSchema: {
         type: 'object',
@@ -158,12 +160,23 @@ export class WorkspaceMcpProvider {
             description:
               'Return the template flag and templateRevision for set_document_template.',
           },
+          includeIcon: {
+            type: 'boolean',
+            description:
+              'Return the icon and iconRevision for set_document_emoji.',
+          },
         },
         required: ['docId'],
         additionalProperties: false,
       },
       execute: async (
-        { docId, includeRevision, includeBlockIds, includeTemplate },
+        {
+          docId,
+          includeRevision,
+          includeBlockIds,
+          includeTemplate,
+          includeIcon,
+        },
         options
       ) => {
         const notFoundError = toolError(`Doc with id ${docId} not found.`);
@@ -188,9 +201,17 @@ export class WorkspaceMcpProvider {
         const abortedAfterRead = abortIfNeeded(options.signal);
         if (abortedAfterRead) return abortedAfterRead;
 
-        if (includeRevision || includeBlockIds || includeTemplate) {
+        if (
+          includeRevision ||
+          includeBlockIds ||
+          includeTemplate ||
+          includeIcon
+        ) {
           const template = includeTemplate
             ? await this.writer.getDocTemplate(workspaceId, docId)
+            : undefined;
+          const icon = includeIcon
+            ? await this.writer.getDocIcon(workspaceId, docId)
             : undefined;
           return toolText(
             JSON.stringify({
@@ -202,6 +223,7 @@ export class WorkspaceMcpProvider {
                     templateRevision: template.revision,
                   }
                 : {}),
+              ...(icon ? { icon: icon.icon, iconRevision: icon.revision } : {}),
             })
           );
         }
@@ -673,12 +695,62 @@ export class WorkspaceMcpProvider {
         },
       });
 
+      const setDocumentEmoji = defineTool({
+        name: 'set_document_emoji',
+        title: 'Set Document Emoji Icon',
+        description:
+          'Set the document explorer icon to a single emoji. Read with includeIcon to obtain its iconRevision.',
+        parser: documentEmojiEdit,
+        inputSchema: toJSONSchema(documentEmojiEdit, { target: 'draft-7' }),
+        execute: async ({ docId, emoji, iconRevision }, options) => {
+          if (
+            !(await this.ac
+              .user(userId)
+              .workspace(workspaceId)
+              .doc(docId)
+              .can('Doc.Update'))
+          ) {
+            return toolError(`Doc with id ${docId} not found.`);
+          }
+          const aborted = abortIfNeeded(options.signal);
+          if (aborted) return aborted;
+          try {
+            const result = await this.writer.updateDocEmojiAtRevision(
+              workspaceId,
+              docId,
+              emoji,
+              userId,
+              iconRevision
+            );
+            if (!result.success) {
+              return toolError(
+                JSON.stringify({
+                  code: 'REVISION_CONFLICT',
+                  currentIconRevision: result.currentRevision,
+                })
+              );
+            }
+            return toolText(
+              JSON.stringify({
+                success: true,
+                docId,
+                emoji,
+                iconRevision: result.currentRevision,
+              })
+            );
+          } catch {
+            return toolError('Failed to set document emoji.');
+          }
+        },
+      });
+
       tools.push(
         createDocument,
         updateDocument,
         updateDocumentMeta,
         updateDocumentBlocks,
-        setDocumentTemplate
+        setDocumentTemplate,
+        setDocumentEmoji
       );
     }
 

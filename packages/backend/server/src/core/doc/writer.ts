@@ -14,8 +14,11 @@ import { PgWorkspaceDocStorageAdapter } from './adapters/workspace';
 import {
   type DocumentBlockEdit,
   documentBlockUpdate,
+  docExplorerIconsId,
   docTemplatePropertiesId,
+  emojiIconUpdate,
   isPageDocument,
+  readDocumentIcon,
   readTemplateProperty,
   templatePropertyUpdate,
 } from './structured-edit';
@@ -284,16 +287,59 @@ export class DocWriter {
     editorId: string,
     revision: string
   ) {
+    return this.updatePagePropertyAtRevision(
+      workspaceId,
+      docId,
+      docTemplatePropertiesId,
+      editorId,
+      revision,
+      snapshot => templatePropertyUpdate(snapshot, docId, isTemplate)
+    );
+  }
+
+  async getDocIcon(workspaceId: string, docId: string) {
+    const doc = await this.storage.getDoc(workspaceId, docExplorerIconsId);
+    return {
+      icon: readDocumentIcon(doc?.bin ?? new Uint8Array(), docId),
+      revision: String(doc?.timestamp ?? 0),
+    };
+  }
+
+  async updateDocEmojiAtRevision(
+    workspaceId: string,
+    docId: string,
+    emoji: string,
+    editorId: string,
+    revision: string
+  ) {
+    return this.updatePagePropertyAtRevision(
+      workspaceId,
+      docId,
+      docExplorerIconsId,
+      editorId,
+      revision,
+      snapshot => emojiIconUpdate(snapshot, docId, emoji)
+    );
+  }
+
+  private async updatePagePropertyAtRevision(
+    workspaceId: string,
+    docId: string,
+    propertiesDocId: string,
+    editorId: string,
+    revision: string,
+    buildUpdate: (snapshot: Uint8Array) => Uint8Array
+  ) {
     const document = await this.storage.getDoc(workspaceId, docId);
     if (!document || !isPageDocument(document.bin)) {
       throw new NotFoundException(`Document ${docId} not found`);
     }
     return this.writeStructuredUpdate(
       workspaceId,
-      docTemplatePropertiesId,
+      propertiesDocId,
       editorId,
       revision,
-      snapshot => templatePropertyUpdate(snapshot, docId, isTemplate),
+      buildUpdate,
       true
     );
   }
