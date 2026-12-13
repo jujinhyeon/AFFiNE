@@ -265,7 +265,12 @@ test('MCP credentials remain endpoint-bound through rotate, revoke and expiry', 
     (await provider.for(user.id, target.id, McpAccessMode.READ_ONLY)).tools.map(
       tool => tool.name
     ),
-    ['read_document', 'doc_search', 'read_document_block']
+    [
+      'read_document',
+      'doc_search',
+      'read_document_block',
+      'read_workspace_organization',
+    ]
   );
 
   const rotated = await credentials.rotate(

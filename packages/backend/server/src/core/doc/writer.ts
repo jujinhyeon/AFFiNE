@@ -22,6 +22,14 @@ import {
   readTemplateProperty,
   templatePropertyUpdate,
 } from './structured-edit';
+import {
+  organizationDocId,
+  readOrganization,
+  readOrganizationTargets,
+  updateOrganization,
+  type WorkspaceOrganizationEdit,
+  type WorkspaceOrganizationKind,
+} from './workspace-organization';
 
 export interface CreateDocResult {
   docId: string;
@@ -303,6 +311,46 @@ export class DocWriter {
       icon: readDocumentIcon(doc?.bin ?? new Uint8Array(), docId),
       revision: String(doc?.timestamp ?? 0),
     };
+  }
+
+  async getWorkspaceOrganization(
+    workspaceId: string,
+    kind: WorkspaceOrganizationKind
+  ) {
+    const doc = await this.storage.getDoc(
+      workspaceId,
+      organizationDocId(workspaceId, kind)
+    );
+    return {
+      entries: readOrganization(doc?.bin ?? new Uint8Array(), kind),
+      revision: String(doc?.timestamp ?? 0),
+    };
+  }
+
+  async updateWorkspaceOrganization(
+    workspaceId: string,
+    edit: WorkspaceOrganizationEdit,
+    editorId: string,
+    revision: string
+  ) {
+    const root = await this.storage.getDoc(workspaceId, workspaceId);
+    if (!root) throw new NotFoundException('Workspace document not found.');
+
+    return this.writeStructuredUpdate(
+      workspaceId,
+      organizationDocId(workspaceId, edit.kind),
+      editorId,
+      revision,
+      snapshot =>
+        updateOrganization(
+          snapshot,
+          edit,
+          readOrganizationTargets(
+            edit.kind === 'collections' ? snapshot : root.bin
+          )
+        ),
+      edit.kind !== 'collections'
+    );
   }
 
   async updateDocEmojiAtRevision(
