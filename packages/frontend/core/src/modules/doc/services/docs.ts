@@ -346,7 +346,7 @@ export class DocsService extends Service {
     if (!folder || folder.type !== 'folder')
       throw new Error('Template folder not found');
 
-    const sourceRows = folders.find({});
+    const sourceRows = folders.find();
     const destinationParents = new Set(
       sourceRows
         .filter(
