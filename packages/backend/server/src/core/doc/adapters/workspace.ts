@@ -102,9 +102,10 @@ export class PgWorkspaceDocStorageAdapter extends DocStorageAdapter {
     docId: string,
     revision: string,
     buildUpdate: (current: Uint8Array) => Uint8Array,
-    editorId?: string
+    editorId?: string,
+    allowCreate = false
   ) {
-    await using lock = await this.lockDocForUpdate(workspaceId, docId);
+    await using _lock = await this.lockDocForUpdate(workspaceId, docId);
     const result = await this.models.doc.withWriteLock(
       workspaceId,
       docId,
@@ -113,20 +114,25 @@ export class PgWorkspaceDocStorageAdapter extends DocStorageAdapter {
           workspaceId,
           docId
         );
-        if (latest === undefined) {
+        if (latest === undefined && !allowCreate) {
           throw new DocNotFound({ spaceId: workspaceId, docId });
         }
-        if (revision !== String(latest)) {
-          return { success: false as const, currentRevision: String(latest) };
+        const currentRevision = String(latest ?? 0);
+        if (revision !== currentRevision) {
+          return { success: false as const, currentRevision };
         }
 
         const current = await this.getDocWhileLocked(workspaceId, docId);
-        if (!current || current.timestamp !== latest) {
-          return { success: false as const, currentRevision: String(latest) };
+        if (current?.timestamp !== latest) {
+          return { success: false as const, currentRevision };
         }
-        const update = buildUpdate(current.bin);
+        const update = buildUpdate(current?.bin ?? new Uint8Array());
         if (this.isEmptyBin(update)) {
-          return { success: true as const, timestamp: latest, update: null };
+          return {
+            success: true as const,
+            timestamp: latest ?? 0,
+            update: null,
+          };
         }
         const [valid] = await this.filterValidDocUpdates(workspaceId, docId, [
           update,

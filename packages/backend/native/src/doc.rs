@@ -10,6 +10,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 mod footnotes;
+mod table_inline;
 
 #[napi(object)]
 pub struct NativeMarkdownResult {
@@ -352,10 +353,28 @@ pub fn read_all_doc_ids_from_root_doc(doc_bin: Buffer, include_trash: Option<boo
 #[napi]
 pub fn create_doc_with_markdown(title: String, markdown: String, doc_id: String) -> Result<Buffer> {
   let result = map_napi_err(
-    footnotes::create(&title, &markdown, &doc_id),
+    create_markdown_document(&title, &markdown, &doc_id),
     Status::GenericFailure,
   )?;
   Ok(Buffer::from(result))
+}
+
+fn create_markdown_document(
+  title: &str,
+  markdown: &str,
+  doc_id: &str,
+) -> std::result::Result<Vec<u8>, doc_loader::ParseError> {
+  if !markdown.contains('|') || markdown.len() > footnotes::MAX_MARKDOWN_BYTES {
+    return footnotes::create(title, markdown, doc_id);
+  }
+  let (marked, cells) = table_inline::prepare(markdown);
+  if marked.len() > footnotes::MAX_MARKDOWN_BYTES {
+    return footnotes::create(title, markdown, doc_id);
+  }
+  match table_inline::write(footnotes::create(title, &marked, doc_id)?, cells)? {
+    Some(binary) => Ok(binary),
+    None => footnotes::create(title, markdown, doc_id),
+  }
 }
 
 /// Updates an existing document with new markdown content.
@@ -371,10 +390,20 @@ pub fn create_doc_with_markdown(title: String, markdown: String, doc_id: String)
 #[napi]
 pub fn update_doc_with_markdown(existing_binary: Buffer, new_markdown: String, doc_id: String) -> Result<Buffer> {
   let result = map_napi_err(
-    footnotes::update(&existing_binary, &new_markdown, &doc_id),
+    update_markdown_document(&existing_binary, &new_markdown, &doc_id),
     Status::GenericFailure,
   )?;
   Ok(Buffer::from(result))
+}
+
+fn update_markdown_document(
+  binary: &[u8],
+  markdown: &str,
+  id: &str,
+) -> std::result::Result<Vec<u8>, doc_loader::ParseError> {
+  let delta = footnotes::update(binary, markdown, id)?;
+  table_inline::validate_update(binary, &delta)?;
+  Ok(delta)
 }
 
 /// Updates a document's title without touching content blocks.

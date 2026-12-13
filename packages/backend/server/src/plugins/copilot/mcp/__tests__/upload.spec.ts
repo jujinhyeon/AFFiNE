@@ -69,3 +69,36 @@ test('MCP upload checks credential, page, bytes and stores identical retries onc
   await upload.complete(credential, target.ticket, bytes);
   t.deepEqual(writes, [file.sha256]);
 });
+
+test('an existing generic blob must contain an image to be used as an image source', async t => {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvT8AAAAASUVORK5CYII=',
+    'base64'
+  );
+  const sources = new Map([
+    ['photo', png],
+    ['note', Buffer.from('A text file')],
+  ]);
+  const dependencies = [
+    {},
+    {},
+    {},
+    {},
+    {
+      head: async (space: string, key: string) =>
+        space === 'space' && sources.has(key)
+          ? {
+              contentType: 'application/octet-stream',
+              contentLength: sources.get(key)!.length,
+            }
+          : null,
+      get: async (_space: string, key: string) => ({
+        body: Readable.from([sources.get(key)!]),
+      }),
+    },
+  ] as unknown as ConstructorParameters<typeof McpUploadService>;
+  const upload = new McpUploadService(...dependencies);
+  await t.notThrowsAsync(upload.assertImageSources('space', ['photo']));
+  await t.throwsAsync(upload.assertImageSources('space', ['note']));
+  await t.throwsAsync(upload.assertImageSources('other', ['photo']));
+});

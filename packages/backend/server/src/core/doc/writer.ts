@@ -11,6 +11,14 @@ import {
   updateRootDocMetaTitle,
 } from '../../native';
 import { PgWorkspaceDocStorageAdapter } from './adapters/workspace';
+import {
+  type DocumentBlockEdit,
+  documentBlockUpdate,
+  docTemplatePropertiesId,
+  isPageDocument,
+  readTemplateProperty,
+  templatePropertyUpdate,
+} from './structured-edit';
 
 export interface CreateDocResult {
   docId: string;
@@ -229,6 +237,92 @@ export class DocWriter {
         { updatedBy: editorId },
         editorId
       );
+    }
+    return {
+      success: true as const,
+      currentRevision: String(result.timestamp),
+    };
+  }
+
+  async updateDocBlocksAtRevision(
+    workspaceId: string,
+    docId: string,
+    edits: DocumentBlockEdit[],
+    editorId: string,
+    revision: string
+  ) {
+    let inserted: string[] = [];
+    const result = await this.writeStructuredUpdate(
+      workspaceId,
+      docId,
+      editorId,
+      revision,
+      snapshot => {
+        const delta = documentBlockUpdate(snapshot, edits);
+        inserted = delta.inserted;
+        return delta.update;
+      }
+    );
+    return result.success ? { ...result, inserted } : result;
+  }
+
+  async getDocTemplate(workspaceId: string, docId: string) {
+    const props = await this.storage.getDoc(
+      workspaceId,
+      docTemplatePropertiesId
+    );
+    return {
+      isTemplate: readTemplateProperty(props?.bin ?? new Uint8Array(), docId),
+      revision: String(props?.timestamp ?? 0),
+    };
+  }
+
+  async updateDocTemplateAtRevision(
+    workspaceId: string,
+    docId: string,
+    isTemplate: boolean,
+    editorId: string,
+    revision: string
+  ) {
+    const document = await this.storage.getDoc(workspaceId, docId);
+    if (!document || !isPageDocument(document.bin)) {
+      throw new NotFoundException(`Document ${docId} not found`);
+    }
+    return this.writeStructuredUpdate(
+      workspaceId,
+      docTemplatePropertiesId,
+      editorId,
+      revision,
+      snapshot => templatePropertyUpdate(snapshot, docId, isTemplate),
+      true
+    );
+  }
+
+  private async writeStructuredUpdate(
+    workspaceId: string,
+    docId: string,
+    editorId: string,
+    revision: string,
+    buildUpdate: (snapshot: Uint8Array) => Uint8Array,
+    allowCreate = false
+  ) {
+    const result = await this.storage.pushDocUpdateAtRevision(
+      workspaceId,
+      docId,
+      revision,
+      buildUpdate,
+      editorId,
+      allowCreate
+    );
+    if (!result.success) return result;
+    if (result.update) {
+      this.emitDocUpdatesPushed({
+        spaceId: workspaceId,
+        docId,
+        updates: [result.update],
+        timestamp: result.timestamp,
+        editor: editorId,
+      });
     }
     return {
       success: true as const,

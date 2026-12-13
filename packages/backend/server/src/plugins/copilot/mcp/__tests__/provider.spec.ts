@@ -11,7 +11,10 @@ type ConditionalWrite = (
   revision: string
 ) => Promise<{ success: boolean; currentRevision: string }>;
 
-function createProvider(updateDocAtRevision?: ConditionalWrite) {
+function createProvider(
+  updateDocAtRevision?: ConditionalWrite,
+  writer: Record<string, unknown> = {}
+) {
   const doc = {
     title: 'Test',
     markdown: 'Body',
@@ -35,7 +38,11 @@ function createProvider(updateDocAtRevision?: ConditionalWrite) {
   const dependencies = [
     permissions,
     reader,
-    { updateDocAtRevision, updateDoc: async () => ({ success: true }) },
+    {
+      updateDocAtRevision,
+      updateDoc: async () => ({ success: true }),
+      ...writer,
+    },
     {},
     {},
   ] as unknown as ConstructorParameters<typeof WorkspaceMcpProvider>;
@@ -79,9 +86,9 @@ test.serial(
     t.teardown(() => {
       if (previous === undefined) delete process.env.AFFINE_MCP_WRITE_ENABLED;
       else process.env.AFFINE_MCP_WRITE_ENABLED = previous;
-      env.DEPLOYMENT_TYPE = deployment;
+      Reflect.set(env, 'DEPLOYMENT_TYPE', deployment);
     });
-    env.DEPLOYMENT_TYPE = 'selfhosted';
+    Reflect.set(env, 'DEPLOYMENT_TYPE', 'selfhosted');
     process.env.AFFINE_MCP_WRITE_ENABLED = 'true';
     const provider = createProvider(
       async (_workspace, _doc, _content, _editor, revision) => {
@@ -104,6 +111,100 @@ test.serial(
     t.deepEqual(JSON.parse(result.content[0]!.text), {
       code: 'REVISION_CONFLICT',
       currentRevision: 'current',
+    });
+  }
+);
+
+test.serial(
+  'structured MCP writes check permissions, URLs and revisions',
+  async t => {
+    const previous = process.env.AFFINE_MCP_WRITE_ENABLED;
+    const deployment = env.DEPLOYMENT_TYPE;
+    t.teardown(() => {
+      if (previous === undefined) delete process.env.AFFINE_MCP_WRITE_ENABLED;
+      else process.env.AFFINE_MCP_WRITE_ENABLED = previous;
+      Reflect.set(env, 'DEPLOYMENT_TYPE', deployment);
+    });
+    Reflect.set(env, 'DEPLOYMENT_TYPE', 'selfhosted');
+    process.env.AFFINE_MCP_WRITE_ENABLED = 'true';
+    let writes = 0;
+    const provider = createProvider(undefined, {
+      updateDocBlocksAtRevision: async (...args: unknown[]) => {
+        writes++;
+        t.deepEqual(args.slice(0, 2), ['workspace', 'visible']);
+        t.is(args[4], '123');
+        return { success: false, currentRevision: '124' };
+      },
+      updateDocTemplateAtRevision: async (...args: unknown[]) => {
+        t.deepEqual(args, ['workspace', 'visible', true, 'member', '0']);
+        return { success: true, currentRevision: '125' };
+      },
+    });
+    const readOnly = await provider.for(
+      'member',
+      'workspace',
+      McpAccessMode.READ_ONLY
+    );
+    t.false(
+      readOnly.tools.some(tool => tool.name === 'update_document_blocks')
+    );
+    const { tools } = await provider.for(
+      'member',
+      'workspace',
+      McpAccessMode.READ_WRITE
+    );
+    const block = tools.find(tool => tool.name === 'update_document_blocks')!;
+    const template = tools.find(tool => tool.name === 'set_document_template')!;
+    const options = { signal: new AbortController().signal };
+    const target = { docId: 'visible', baseRevision: '123' };
+    const edits = [
+      {
+        type: 'set_table_cell',
+        blockId: 'table',
+        row: 0,
+        column: 0,
+        runs: [{ text: 'Link', link: 'https://example.com' }],
+      },
+    ];
+    t.true(
+      (await block.execute({ ...target, docId: 'private', edits }, options))
+        .isError
+    );
+    t.true(
+      (
+        await block.execute(
+          {
+            ...target,
+            edits: [
+              {
+                ...edits[0],
+                runs: [{ text: 'Unsafe', link: 'javascript:alert(1)' }],
+              },
+            ],
+          },
+          options
+        )
+      ).isError
+    );
+    t.is(writes, 0);
+    const conflict = await block.execute({ ...target, edits }, options);
+    t.true(conflict.isError);
+    t.deepEqual(JSON.parse(conflict.content[0]!.text), {
+      code: 'REVISION_CONFLICT',
+      currentRevision: '124',
+    });
+    t.is(writes, 1);
+    const result = await template.execute(
+      {
+        docId: 'visible',
+        templateRevision: '0',
+        isTemplate: true,
+      },
+      options
+    );
+    t.like(JSON.parse(result.content[0]!.text), {
+      success: true,
+      templateRevision: '125',
     });
   }
 );

@@ -246,11 +246,26 @@ test('MCP credentials remain endpoint-bound through rotate, revoke and expiry', 
     .send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
     .expect(200);
   t.like(response.body, { jsonrpc: '2.0', id: 1 });
+  const missingDocId = randomUUID();
+  const missing = await app
+    .POST(`/api/workspaces/${target.id}/mcp`)
+    .set('Authorization', `Bearer ${issued.token}`)
+    .send({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'read_document', arguments: { docId: missingDocId } },
+    })
+    .expect(200);
+  t.deepEqual(missing.body.result, {
+    isError: true,
+    content: [{ type: 'text', text: `Doc with id ${missingDocId} not found.` }],
+  });
   t.deepEqual(
     (await provider.for(user.id, target.id, McpAccessMode.READ_ONLY)).tools.map(
       tool => tool.name
     ),
-    ['read_document', 'doc_search']
+    ['read_document', 'doc_search', 'read_document_block']
   );
 
   const rotated = await credentials.rotate(

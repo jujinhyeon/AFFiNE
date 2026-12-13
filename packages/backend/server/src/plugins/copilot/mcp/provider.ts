@@ -1,10 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { McpAccessMode } from '@prisma/client';
 import z from 'zod/v3';
+import { toJSONSchema } from 'zod/v4';
 
 import { DocReader, DocWriter } from '../../../core/doc';
+import { readDocumentBlock } from '../../../core/doc/structured-edit';
 import { PermissionAccess } from '../../../core/permission';
 import { DocumentRetrievalService } from '../retrieval/document';
+import {
+  documentBlockEdits,
+  documentBlockRead,
+  documentTemplateEdit,
+} from './structured-edit-schema';
 import { mcpUploadFile, McpUploadService } from './upload';
 import { mcpWritesAvailable, requiresMcpWriteRevision } from './write-policy';
 
@@ -35,14 +42,22 @@ export type WorkspaceMcpServer = {
   tools: WorkspaceMcpToolDefinition[];
 };
 
-type ToolExecutorInput<T extends z.ZodTypeAny> = {
+type InputError = {
+  issues: readonly { path: PropertyKey[]; message: string }[];
+};
+
+type ToolExecutorInput<T> = {
   name: string;
   title: string;
   description: string;
-  parser: T;
+  parser: {
+    safeParse(
+      input: unknown
+    ): { success: true; data: T } | { success: false; error: InputError };
+  };
   inputSchema: Record<string, unknown>;
   execute: (
-    args: z.infer<T>,
+    args: T,
     options: { signal: AbortSignal }
   ) => Promise<WorkspaceMcpToolResult>;
 };
@@ -60,10 +75,10 @@ function toolError(message: string): WorkspaceMcpToolResult {
   };
 }
 
-function toInputError(error: z.ZodError) {
+function toInputError(error: InputError) {
   const details = error.issues
     .map(issue => {
-      const path = issue.path.join('.');
+      const path = issue.path.map(String).join('.');
       return path ? `${path}: ${issue.message}` : issue.message;
     })
     .join('; ');
@@ -77,7 +92,7 @@ function abortIfNeeded(
   return;
 }
 
-function defineTool<T extends z.ZodTypeAny>(
+function defineTool<T>(
   config: ToolExecutorInput<T>
 ): WorkspaceMcpToolDefinition {
   return {
@@ -117,10 +132,13 @@ export class WorkspaceMcpProvider {
     const readDocument = defineTool({
       name: 'read_document',
       title: 'Read Document',
-      description: 'Read a document as Markdown, optionally with its revision.',
+      description:
+        'Read a document as Markdown, optionally with its revision. Use read_document_block to inspect links and styles in a table cell.',
       parser: z.object({
         docId: z.string(),
         includeRevision: z.boolean().optional(),
+        includeBlockIds: z.boolean().optional(),
+        includeTemplate: z.boolean().optional(),
       }),
       inputSchema: {
         type: 'object',
@@ -130,11 +148,24 @@ export class WorkspaceMcpProvider {
             type: 'boolean',
             description: 'Return JSON with markdown and baseRevision.',
           },
+          includeBlockIds: {
+            type: 'boolean',
+            description:
+              'Annotate Markdown with block IDs for update_document_blocks.',
+          },
+          includeTemplate: {
+            type: 'boolean',
+            description:
+              'Return the template flag and templateRevision for set_document_template.',
+          },
         },
         required: ['docId'],
         additionalProperties: false,
       },
-      execute: async ({ docId, includeRevision }, options) => {
+      execute: async (
+        { docId, includeRevision, includeBlockIds, includeTemplate },
+        options
+      ) => {
         const notFoundError = toolError(`Doc with id ${docId} not found.`);
 
         const accessible = await this.ac
@@ -150,18 +181,27 @@ export class WorkspaceMcpProvider {
         const content = await this.reader.getDocMarkdown(
           workspaceId,
           docId,
-          false
+          includeBlockIds ?? false
         );
         if (!content) return notFoundError;
 
         const abortedAfterRead = abortIfNeeded(options.signal);
         if (abortedAfterRead) return abortedAfterRead;
 
-        if (includeRevision) {
+        if (includeRevision || includeBlockIds || includeTemplate) {
+          const template = includeTemplate
+            ? await this.writer.getDocTemplate(workspaceId, docId)
+            : undefined;
           return toolText(
             JSON.stringify({
               markdown: content.markdown,
               baseRevision: content.revision,
+              ...(template
+                ? {
+                    isTemplate: template.isTemplate,
+                    templateRevision: template.revision,
+                  }
+                : {}),
             })
           );
         }
@@ -219,7 +259,48 @@ export class WorkspaceMcpProvider {
       },
     });
 
-    const tools = [readDocument, docSearch];
+    const readBlock = defineTool({
+      name: 'read_document_block',
+      title: 'Read Document Block',
+      description:
+        'Read an editable block, including rich text attributes or the dimensions of a table. Pass zero-based cell coordinates to read one table cell.',
+      parser: documentBlockRead,
+      inputSchema: toJSONSchema(documentBlockRead, { target: 'draft-7' }),
+      execute: async ({ docId, blockId, cell }, options) => {
+        const notFound = toolError(`Doc with id ${docId} not found.`);
+        if (
+          !(await this.ac
+            .user(userId)
+            .workspace(workspaceId)
+            .doc(docId)
+            .can('Doc.Read'))
+        ) {
+          return notFound;
+        }
+        const aborted = abortIfNeeded(options.signal);
+        if (aborted) return aborted;
+        const doc = await this.reader.getDoc(workspaceId, docId);
+        if (!doc) return notFound;
+        try {
+          return toolText(
+            JSON.stringify({
+              docId,
+              blockId,
+              baseRevision: String(doc.timestamp),
+              ...readDocumentBlock(doc.bin, blockId, cell),
+            })
+          );
+        } catch (error) {
+          return toolError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to read document block.'
+          );
+        }
+      },
+    });
+
+    const tools = [readDocument, docSearch, readBlock];
 
     if (accessMode === McpAccessMode.READ_WRITE && mcpWritesAvailable()) {
       if (requiresMcpWriteRevision() && credentialId) {
@@ -340,7 +421,7 @@ export class WorkspaceMcpProvider {
         name: 'update_document',
         title: 'Update Document',
         description:
-          'Update an existing document with new markdown content (body only). Uses structural diffing to apply minimal changes, preserving document history and enabling real-time collaboration. This does NOT update the document title. This tool not support insert or update database block and image yet.',
+          'Replace an existing document body with Markdown. Use update_document_blocks to edit individual rich text blocks, table cells, or uploaded images.',
         parser: z.object({
           docId: z.string(),
           content: z.string(),
@@ -425,6 +506,111 @@ export class WorkspaceMcpProvider {
         },
       });
 
+      const updateDocumentBlocks = defineTool({
+        name: 'update_document_blocks',
+        title: 'Update Document Blocks',
+        description:
+          'Edit paragraph or list text, rich table cells, and uploaded image blocks without replacing the document body. Read with includeBlockIds first. Row and column indices are zero-based and include any heading row. Image source IDs come from the same workspace.',
+        parser: documentBlockEdits,
+        inputSchema: toJSONSchema(documentBlockEdits, { target: 'draft-7' }),
+        execute: async ({ docId, baseRevision, edits }, options) => {
+          const workspace = this.ac.user(userId).workspace(workspaceId);
+          if (!(await workspace.doc(docId).can('Doc.Update'))) {
+            return toolError(`Doc with id ${docId} not found.`);
+          }
+          const images = edits.flatMap(edit =>
+            (edit.type === 'insert_image' || edit.type === 'update_image') &&
+            edit.sourceId
+              ? [edit.sourceId]
+              : []
+          );
+          try {
+            if (images.length) {
+              await workspace.assert('Workspace.Blobs.Write');
+              await this.uploads.assertImageSources(workspaceId, images);
+            }
+            const aborted = abortIfNeeded(options.signal);
+            if (aborted) return aborted;
+            const result = await this.writer.updateDocBlocksAtRevision(
+              workspaceId,
+              docId,
+              edits,
+              userId,
+              baseRevision
+            );
+            if (!result.success) {
+              return toolError(
+                JSON.stringify({
+                  code: 'REVISION_CONFLICT',
+                  currentRevision: result.currentRevision,
+                })
+              );
+            }
+            return toolText(
+              JSON.stringify({
+                success: true,
+                docId,
+                baseRevision: result.currentRevision,
+                insertedBlockIds: result.inserted,
+              })
+            );
+          } catch (error) {
+            return toolError(
+              `Failed to update document blocks: ${error instanceof Error ? error.message : 'Unknown error'}`
+            );
+          }
+        },
+      });
+
+      const setDocumentTemplate = defineTool({
+        name: 'set_document_template',
+        title: 'Set Document Template',
+        description:
+          'Register or unregister a document as a workspace template. Read with includeTemplate to obtain its templateRevision.',
+        parser: documentTemplateEdit,
+        inputSchema: toJSONSchema(documentTemplateEdit, { target: 'draft-7' }),
+        execute: async ({ docId, isTemplate, templateRevision }, options) => {
+          if (
+            !(await this.ac
+              .user(userId)
+              .workspace(workspaceId)
+              .doc(docId)
+              .can('Doc.Update'))
+          ) {
+            return toolError(`Doc with id ${docId} not found.`);
+          }
+          const aborted = abortIfNeeded(options.signal);
+          if (aborted) return aborted;
+          try {
+            const result = await this.writer.updateDocTemplateAtRevision(
+              workspaceId,
+              docId,
+              isTemplate,
+              userId,
+              templateRevision
+            );
+            if (!result.success) {
+              return toolError(
+                JSON.stringify({
+                  code: 'REVISION_CONFLICT',
+                  currentTemplateRevision: result.currentRevision,
+                })
+              );
+            }
+            return toolText(
+              JSON.stringify({
+                success: true,
+                docId,
+                isTemplate,
+                templateRevision: result.currentRevision,
+              })
+            );
+          } catch {
+            return toolError('Failed to set document template.');
+          }
+        },
+      });
+
       const updateDocumentMeta = defineTool({
         name: 'update_document_meta',
         title: 'Update Document Metadata',
@@ -487,7 +673,13 @@ export class WorkspaceMcpProvider {
         },
       });
 
-      tools.push(createDocument, updateDocument, updateDocumentMeta);
+      tools.push(
+        createDocument,
+        updateDocument,
+        updateDocumentMeta,
+        updateDocumentBlocks,
+        setDocumentTemplate
+      );
     }
 
     return {

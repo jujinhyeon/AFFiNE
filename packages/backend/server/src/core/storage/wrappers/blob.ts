@@ -73,11 +73,17 @@ export class WorkspaceBlobStorage {
     private readonly config: Config
   ) {}
 
-  async put(workspaceId: string, key: string, blob: Buffer) {
+  async put(
+    workspaceId: string,
+    key: string,
+    blob: Buffer,
+    contentType?: string
+  ) {
     const metadata = await this.rt.putObject(
       'blob',
       `${workspaceId}/${key}`,
-      blob
+      blob,
+      contentType ? { contentType } : undefined
     );
     await this.upsert(workspaceId, key, {
       contentType: metadata.contentType,
