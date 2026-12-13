@@ -382,6 +382,7 @@ export class DocsService extends Service {
 
     const title =
       this.list.doc$(targetDocId ?? sourceDocId).value?.title$.value ||
+      this.list.doc$(sourceDocId).value?.title$.value ||
       folder.data;
     const copies = new Map<string, string>();
     const created: string[] = [];
@@ -500,7 +501,7 @@ export class DocsService extends Service {
       rewriteTemplateContent(snapshot, group?.copies ?? new Map(), {
         title: group?.title || targetDoc.title$.value || sourceDoc.title$.value,
         date: dayjs().format('YYYY-MM-DD'),
-        author: this.workspaceServerService.server?.account$.value?.name ?? '',
+        author: this.workspaceServerService.server?.account$.value?.label ?? '',
       });
       try {
         const imported = await transformer.snapshotToSlice(
