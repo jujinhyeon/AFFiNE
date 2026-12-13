@@ -511,8 +511,11 @@ export class DocsService extends Service {
         if (!imported) throw new Error('Failed to copy template content');
       } catch (error) {
         const previous = new Set(previousChildren.map(child => child.id));
+        const attempted = new Set(snapshot.content.map(child => child.id));
         for (const child of targetBsDoc.root?.children ?? []) {
-          if (!previous.has(child.id)) targetBsDoc.deleteBlock(child);
+          if (attempted.has(child.id) && !previous.has(child.id)) {
+            targetBsDoc.deleteBlock(child);
+          }
         }
         throw error;
       }

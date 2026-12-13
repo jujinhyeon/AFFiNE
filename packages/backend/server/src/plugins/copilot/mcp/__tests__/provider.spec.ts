@@ -128,6 +128,7 @@ test.serial(
     Reflect.set(env, 'DEPLOYMENT_TYPE', 'selfhosted');
     process.env.AFFINE_MCP_WRITE_ENABLED = 'true';
     let writes = 0;
+    const templateFolders: unknown[] = [];
     const provider = createProvider(undefined, {
       updateDocBlocksAtRevision: async (...args: unknown[]) => {
         writes++;
@@ -136,7 +137,14 @@ test.serial(
         return { success: false, currentRevision: '124' };
       },
       updateDocTemplateAtRevision: async (...args: unknown[]) => {
-        t.deepEqual(args, ['workspace', 'visible', true, 'member', '0']);
+        t.deepEqual(args.slice(0, 5), [
+          'workspace',
+          'visible',
+          true,
+          'member',
+          '0',
+        ]);
+        templateFolders.push(args[5]);
         return { success: true, currentRevision: '125' };
       },
       getDocIcon: async (...args: unknown[]) => {
@@ -215,6 +223,21 @@ test.serial(
       success: true,
       templateRevision: '125',
     });
+    const grouped = await template.execute(
+      {
+        docId: 'visible',
+        templateRevision: '0',
+        isTemplate: true,
+        templateFolderId: 'folder',
+      },
+      options
+    );
+    t.like(JSON.parse(grouped.content[0]!.text), {
+      success: true,
+      templateFolderId: 'folder',
+      templateRevision: '125',
+    });
+    t.deepEqual(templateFolders, [undefined, 'folder']);
     const read = tools.find(tool => tool.name === 'read_document')!;
     const icon = await read.execute(
       { docId: 'visible', includeIcon: true },
