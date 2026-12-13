@@ -1,0 +1,450 @@
+import { isDeepStrictEqual } from 'node:util';
+
+import { nanoid } from 'nanoid';
+import {
+  applyUpdate,
+  Array as YArray,
+  Doc,
+  encodeStateAsUpdate,
+  encodeStateVector,
+  Map as YMap,
+  Text,
+} from 'yjs';
+
+export interface InlineRun {
+  text: string;
+  bold?: true;
+  italic?: true;
+  underline?: true;
+  strike?: true;
+  code?: true;
+  link?: string;
+  footnote?: {
+    label: string;
+    title: string;
+    url?: string;
+    description?: string;
+  };
+}
+
+type TableCell = { row: number; column: number };
+
+export type DocumentBlockEdit =
+  | { type: 'set_text'; blockId: string; runs: InlineRun[] }
+  | {
+      type: 'replace_text';
+      blockId: string;
+      start: number;
+      length: number;
+      runs: InlineRun[];
+      cell?: TableCell;
+    }
+  | {
+      type: 'set_link';
+      blockId: string;
+      start: number;
+      length: number;
+      url: string | null;
+      cell?: TableCell;
+    }
+  | {
+      type: 'set_table_cell';
+      blockId: string;
+      row: number;
+      column: number;
+      runs: InlineRun[];
+    }
+  | {
+      type: 'insert_image';
+      sourceId: string;
+      afterBlockId?: string;
+      caption?: string;
+    }
+  | {
+      type: 'update_image';
+      blockId: string;
+      sourceId?: string;
+      caption?: string;
+    };
+
+function tableAxis(block: YMap<unknown>, property: 'rows' | 'columns') {
+  const prefix = `prop:${property}.`;
+  const suffix = property === 'rows' ? '.rowId' : '.columnId';
+  const ids: { id: string; order: string }[] = [];
+  for (const [key, id] of block) {
+    if (
+      !key.startsWith(prefix) ||
+      !key.endsWith(suffix) ||
+      typeof id !== 'string'
+    ) {
+      continue;
+    }
+    const order = block.get(key.slice(0, -suffix.length) + '.order');
+    if (typeof order !== 'string' || !id || /[:.]/.test(id)) {
+      throw new Error('Invalid table row or column.');
+    }
+    ids.push({ id, order });
+  }
+  ids.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0));
+  return ids;
+}
+
+function tableCellKey(block: YMap<unknown>, { row, column }: TableCell) {
+  const selectedRow = tableAxis(block, 'rows')[row];
+  const selectedColumn = tableAxis(block, 'columns')[column];
+  if (!selectedRow || !selectedColumn)
+    throw new Error('Table cell is out of range.');
+  return `prop:cells.${selectedRow.id}:${selectedColumn.id}.text`;
+}
+
+type Insert = { insert: string; attributes?: Record<string, unknown> };
+const editableInlineAttributes = [
+  'bold',
+  'italic',
+  'underline',
+  'strike',
+  'code',
+  'link',
+  'footnote',
+];
+
+function richTextDelta(runs: InlineRun[]) {
+  const inserts = runs.flatMap<Insert>(({ text, footnote, ...format }) => {
+    if (footnote) {
+      const { label, title, description, url } = footnote;
+      const details = description ? `${title}\n${description}` : title;
+      return [
+        {
+          insert: ' ',
+          attributes: {
+            ...format,
+            footnote: {
+              label,
+              reference: {
+                type: 'url',
+                title,
+                ...(description ? { description } : {}),
+                url:
+                  url ??
+                  `data:text/plain;charset=utf-8,${encodeURIComponent(details)}`,
+              },
+            },
+          },
+        },
+      ];
+    }
+    if (!text) return [];
+    return [
+      {
+        insert: text,
+        ...(Object.keys(format).length ? { attributes: format } : {}),
+      },
+    ];
+  });
+  const delta: Insert[] = [];
+  for (const insert of inserts) {
+    const last = delta.at(-1);
+    if (last && isDeepStrictEqual(last.attributes, insert.attributes)) {
+      last.insert += insert.insert;
+    } else {
+      delta.push(insert);
+    }
+  }
+  return delta;
+}
+
+function setRichText(block: YMap<unknown>, key: string, runs: InlineRun[]) {
+  const delta = richTextDelta(runs);
+  const current = block.get(key);
+  const currentText = current instanceof Text ? current : new Text();
+  if (current !== currentText) block.set(key, currentText);
+  const before: { insert: unknown; attributes?: Record<string, unknown> }[] =
+    currentText.toDelta();
+  if (isDeepStrictEqual(before, delta)) return;
+
+  if (
+    before.every(span => typeof span.insert === 'string') &&
+    delta.map(({ insert }) => insert).join('') === currentText.toString()
+  ) {
+    const remove = Object.fromEntries(
+      editableInlineAttributes.map(name => [name, null])
+    );
+    let offset = 0;
+    for (const span of delta) {
+      currentText.format(offset, span.insert.length, {
+        ...remove,
+        ...span.attributes,
+      });
+      offset += span.insert.length;
+    }
+  } else {
+    if (
+      before.some(
+        span =>
+          typeof span.insert !== 'string' ||
+          Object.keys(span.attributes ?? {}).some(
+            name => !editableInlineAttributes.includes(name)
+          )
+      )
+    ) {
+      throw new Error('Use replace_text to retain existing inline objects.');
+    }
+    currentText.delete(0, currentText.length);
+    currentText.applyDelta(delta);
+  }
+}
+
+function editTextRange(
+  block: YMap<unknown>,
+  edit: Extract<DocumentBlockEdit, { type: 'replace_text' | 'set_link' }>
+) {
+  const flavour = block.get('sys:flavour');
+  if (
+    edit.cell
+      ? flavour !== 'affine:table'
+      : flavour !== 'affine:paragraph' && flavour !== 'affine:list'
+  ) {
+    throw new Error('Edit does not match the document block type.');
+  }
+  const key = edit.cell ? tableCellKey(block, edit.cell) : 'prop:text';
+  const current = block.get(key);
+  const text = current instanceof Text ? current : new Text();
+  if (current !== text) {
+    block.set(key, text);
+    if (typeof current === 'string') text.insert(0, current);
+  }
+  const end = edit.start + edit.length;
+  if (end > text.length) {
+    throw new Error('Text range is out of bounds.');
+  }
+  const plain = (text.toDelta() as { insert: unknown }[])
+    .map(({ insert }) => (typeof insert === 'string' ? insert : '\uFFFC'))
+    .join('');
+  if (
+    [edit.start, end].some(index => {
+      const code = plain.charCodeAt(index);
+      return code >= 0xdc00 && code <= 0xdfff;
+    })
+  ) {
+    throw new Error('Text range splits a Unicode character.');
+  }
+  if (edit.type === 'set_link') {
+    text.format(edit.start, edit.length, { link: edit.url });
+    return;
+  }
+  const delta = richTextDelta(edit.runs);
+  if (edit.length) text.delete(edit.start, edit.length);
+  if (delta.length) {
+    text.applyDelta([
+      ...(edit.start > 0 ? [{ retain: edit.start }] : []),
+      ...delta,
+    ]);
+  }
+}
+
+function noteForImage(blocks: YMap<unknown>, afterBlockId?: string) {
+  const page = [...blocks.values()].find(
+    (block): block is YMap<unknown> =>
+      block instanceof YMap && block.get('sys:flavour') === 'affine:page'
+  );
+  const children = page?.get('sys:children');
+  if (children instanceof YArray) {
+    for (const id of children.toArray()) {
+      const note = blocks.get(id);
+      if (
+        !(note instanceof YMap) ||
+        note.get('sys:flavour') !== 'affine:note'
+      ) {
+        continue;
+      }
+      const noteChildren = note.get('sys:children');
+      if (!(noteChildren instanceof YArray)) continue;
+      if (!afterBlockId)
+        return { children: noteChildren, index: noteChildren.length };
+      const index = noteChildren.toArray().indexOf(afterBlockId);
+      if (index >= 0) return { children: noteChildren, index: index + 1 };
+    }
+  }
+  throw new Error('Image placement must be in a document note.');
+}
+
+function readText(value: unknown) {
+  if (value instanceof Text) return value.toDelta();
+  return typeof value === 'string' && value ? [{ insert: value }] : [];
+}
+
+export function isPageDocument(snapshot: Uint8Array) {
+  const doc = new Doc();
+  try {
+    applyUpdate(doc, snapshot);
+    return Array.from(doc.getMap('blocks').values()).some(
+      block =>
+        block instanceof YMap && block.get('sys:flavour') === 'affine:page'
+    );
+  } finally {
+    doc.destroy();
+  }
+}
+
+export function readDocumentBlock(
+  snapshot: Uint8Array,
+  blockId: string,
+  cell?: TableCell
+) {
+  const doc = new Doc();
+  try {
+    applyUpdate(doc, snapshot);
+    const block = doc.getMap('blocks').get(blockId);
+    if (!(block instanceof YMap)) throw new Error('Document block not found.');
+    const flavour = block.get('sys:flavour');
+    if (flavour === 'affine:table') {
+      const rows = tableAxis(block, 'rows');
+      const columns = tableAxis(block, 'columns');
+      if (!cell) return { flavour, rows: rows.length, columns: columns.length };
+      const row = rows[cell.row];
+      const column = columns[cell.column];
+      if (!row || !column) throw new Error('Table cell is out of range.');
+      return {
+        flavour,
+        ...cell,
+        delta: readText(block.get(`prop:cells.${row.id}:${column.id}.text`)),
+      };
+    }
+    if (cell) throw new Error('This block is not a table.');
+    if (flavour === 'affine:paragraph' || flavour === 'affine:list') {
+      return { flavour, delta: readText(block.get('prop:text')) };
+    }
+    if (flavour === 'affine:image') {
+      return {
+        flavour,
+        sourceId: block.get('prop:sourceId'),
+        caption: block.get('prop:caption'),
+      };
+    }
+    throw new Error('This block type is not supported.');
+  } finally {
+    doc.destroy();
+  }
+}
+
+export function documentBlockUpdate(
+  snapshot: Uint8Array,
+  edits: DocumentBlockEdit[]
+) {
+  const doc = new Doc();
+  try {
+    applyUpdate(doc, snapshot);
+    const blocks = doc.getMap('blocks');
+    const inserted: string[] = [];
+    const insertedAfter = new Map<string, string>();
+    let update: Uint8Array = new Uint8Array([0, 0]);
+    doc.once('update', delta => {
+      update = delta;
+    });
+    doc.transact(() => {
+      for (const edit of edits) {
+        if (edit.type === 'insert_image') {
+          const after = edit.afterBlockId;
+          const { children, index } = noteForImage(
+            blocks,
+            after ? (insertedAfter.get(after) ?? after) : undefined
+          );
+          const id = nanoid();
+          blocks.set(
+            id,
+            new YMap<unknown>([
+              ['sys:id', id],
+              ['sys:flavour', 'affine:image'],
+              ['sys:version', 1],
+              ['sys:children', new YArray()],
+              ['prop:sourceId', edit.sourceId],
+              ['prop:caption', edit.caption ?? ''],
+              ['prop:width', 0],
+              ['prop:height', 0],
+              ['prop:index', 'a0'],
+              ['prop:xywh', '[0,0,0,0]'],
+              ['prop:lockedBySelf', false],
+              ['prop:rotate', 0],
+              ['prop:size', -1],
+            ])
+          );
+          children.insert(index, [id]);
+          if (after) insertedAfter.set(after, id);
+          inserted.push(id);
+          continue;
+        }
+        const block = blocks.get(edit.blockId);
+        if (!(block instanceof YMap))
+          throw new Error('Document block not found.');
+        const flavour = block.get('sys:flavour');
+        if (edit.type === 'set_table_cell' && flavour === 'affine:table') {
+          setRichText(block, tableCellKey(block, edit), edit.runs);
+        } else if (
+          edit.type === 'set_text' &&
+          (flavour === 'affine:paragraph' || flavour === 'affine:list')
+        ) {
+          setRichText(block, 'prop:text', edit.runs);
+        } else if (edit.type === 'replace_text' || edit.type === 'set_link') {
+          editTextRange(block, edit);
+        } else if (edit.type === 'update_image' && flavour === 'affine:image') {
+          if (
+            edit.sourceId !== undefined &&
+            block.get('prop:sourceId') !== edit.sourceId
+          ) {
+            block.set('prop:sourceId', edit.sourceId);
+            block.set('prop:size', -1);
+          }
+          if (
+            edit.caption !== undefined &&
+            block.get('prop:caption') !== edit.caption
+          ) {
+            block.set('prop:caption', edit.caption);
+          }
+        } else {
+          throw new Error('Edit does not match the document block type.');
+        }
+      }
+    });
+    return { update, inserted };
+  } finally {
+    doc.destroy();
+  }
+}
+
+export const docTemplatePropertiesId = 'db$docProperties';
+
+function isRegisteredTemplate(row: YMap<unknown>) {
+  return row.get('$$DELETED') !== true && row.get('isTemplate') === true;
+}
+
+export function readTemplateProperty(snapshot: Uint8Array, docId: string) {
+  const doc = new Doc();
+  try {
+    if (snapshot.length) applyUpdate(doc, snapshot);
+    return isRegisteredTemplate(doc.getMap(docId));
+  } finally {
+    doc.destroy();
+  }
+}
+
+export function templatePropertyUpdate(
+  snapshot: Uint8Array,
+  docId: string,
+  isTemplate: boolean
+) {
+  const doc = new Doc();
+  try {
+    if (snapshot.length) applyUpdate(doc, snapshot);
+    const row = doc.getMap(docId);
+    if (isRegisteredTemplate(row) === isTemplate) return new Uint8Array([0, 0]);
+    const before = encodeStateVector(doc);
+    doc.transact(() => {
+      if (!row.has('id')) row.set('id', docId);
+      if (isTemplate) row.delete('$$DELETED');
+      row.set('isTemplate', isTemplate);
+    });
+    return encodeStateAsUpdate(doc, before);
+  } finally {
+    doc.destroy();
+  }
+}

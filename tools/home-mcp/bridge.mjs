@@ -9,8 +9,11 @@ const failed = message => ({ ...text({ message }), isError: true });
 const allowed = new Set([
   'doc_search',
   'read_document',
+  'read_document_block',
   'create_document',
   'update_document',
+  'update_document_blocks',
+  'set_document_template',
   'request_upload',
 ]);
 const protocols = new Set(['2025-11-25', '2025-06-18', '2025-03-26']);

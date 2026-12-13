@@ -14,7 +14,7 @@ use y_octo::{
 };
 
 const TEXT_NOTE_URL: &str = "data:text/plain;charset=utf-8,";
-const MAX_MARKDOWN_BYTES: usize = 1_000_000;
+pub(super) const MAX_MARKDOWN_BYTES: usize = 1_000_000;
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 struct Footnote {
@@ -130,7 +130,7 @@ fn read_texts(doc: &Doc) -> Result<Vec<Text>, ParseError> {
   )
 }
 
-fn is_table_cell(key: &str) -> bool {
+pub(super) fn is_table_cell(key: &str) -> bool {
   key.starts_with("prop:cells.") && key.ends_with(".text")
 }
 

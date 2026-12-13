@@ -1,0 +1,226 @@
+import test from 'ava';
+import {
+  applyUpdate,
+  Array as YArray,
+  Doc,
+  encodeStateAsUpdate,
+  Map as YMap,
+  Text,
+} from 'yjs';
+
+import {
+  documentBlockUpdate,
+  readDocumentBlock,
+  readTemplateProperty,
+  templatePropertyUpdate,
+} from '../structured-edit';
+
+function fixture() {
+  const doc = new Doc();
+  const blocks = doc.getMap('blocks');
+  function block(id: string, flavour: string, props: [string, unknown][]) {
+    const node = new YMap<unknown>([
+      ['sys:id', id],
+      ['sys:flavour', flavour],
+      ...props,
+    ]);
+    blocks.set(id, node);
+    return node;
+  }
+  const pageChildren = YArray.from(['note']);
+  const noteChildren = YArray.from(['paragraph', 'table']);
+  block('page', 'affine:page', [['sys:children', pageChildren]]);
+  block('note', 'affine:note', [['sys:children', noteChildren]]);
+  const paragraph = new Text('Existing text');
+  block('paragraph', 'affine:paragraph', [['prop:text', paragraph]]);
+  const table = block('table', 'affine:table', [
+    ['prop:rows.later.rowId', 'later'],
+    ['prop:rows.later.order', 'b'],
+    ['prop:rows.first.rowId', 'first'],
+    ['prop:rows.first.order', 'a'],
+    ['prop:columns.col.columnId', 'col'],
+    ['prop:columns.col.order', 'a'],
+    ['prop:cells.first:col.text', '[read](https://wiki.example)'],
+    ['prop:cells.later:col.text', 'Other cell'],
+  ]);
+  return { doc, blocks, noteChildren, paragraph, table };
+}
+
+test('a legacy table cell upgrades to ordered rich text without replacing the table', t => {
+  const { doc, blocks, table, paragraph } = fixture();
+  t.teardown(() => doc.destroy());
+  const edits = [
+    {
+      type: 'set_table_cell',
+      blockId: 'table',
+      row: 0,
+      column: 0,
+      runs: [
+        { text: 'Read', link: 'https://wiki.example' },
+        { text: ' the ' },
+        { text: 'instructions', bold: true },
+      ],
+    },
+  ] as const;
+  const request = [{ ...edits[0], runs: [...edits[0].runs] }];
+  applyUpdate(
+    doc,
+    documentBlockUpdate(encodeStateAsUpdate(doc), request).update
+  );
+  t.is(blocks.get('table'), table);
+  t.is(paragraph.toString(), 'Existing text');
+  t.is(table.get('prop:cells.later:col.text'), 'Other cell');
+  t.deepEqual(
+    readDocumentBlock(encodeStateAsUpdate(doc), 'table', { row: 0, column: 0 }),
+    {
+      flavour: 'affine:table',
+      row: 0,
+      column: 0,
+      delta: [
+        { insert: 'Read', attributes: { link: 'https://wiki.example' } },
+        { insert: ' the ' },
+        { insert: 'instructions', attributes: { bold: true } },
+      ],
+    }
+  );
+  t.deepEqual(
+    documentBlockUpdate(encodeStateAsUpdate(doc), request).update,
+    new Uint8Array([0, 0])
+  );
+});
+
+test('images use an existing note and can be updated without changing their ID', t => {
+  const { doc, noteChildren, blocks } = fixture();
+  t.teardown(() => doc.destroy());
+  const inserted = documentBlockUpdate(encodeStateAsUpdate(doc), [
+    {
+      type: 'insert_image',
+      afterBlockId: 'paragraph',
+      sourceId: 'image-key',
+    },
+    {
+      type: 'insert_image',
+      afterBlockId: 'paragraph',
+      sourceId: 'second-image-key',
+    },
+  ]);
+  applyUpdate(doc, inserted.update);
+  const [id, secondId] = inserted.inserted;
+  const image = blocks.get(id);
+  t.deepEqual(noteChildren.toArray(), ['paragraph', id, secondId, 'table']);
+  applyUpdate(
+    doc,
+    documentBlockUpdate(encodeStateAsUpdate(doc), [
+      {
+        type: 'update_image',
+        blockId: id,
+        caption: 'Caption',
+      },
+    ]).update
+  );
+  t.is(blocks.get(id), image);
+  t.deepEqual(readDocumentBlock(encodeStateAsUpdate(doc), id), {
+    flavour: 'affine:image',
+    sourceId: 'image-key',
+    caption: 'Caption',
+  });
+});
+
+test('formatting unchanged text preserves an existing native page reference', t => {
+  const { doc, paragraph } = fixture();
+  t.teardown(() => doc.destroy());
+  const reference = { type: 'LinkedPage', pageId: 'referenced' };
+  paragraph.format(0, 8, { reference });
+  applyUpdate(
+    doc,
+    documentBlockUpdate(encodeStateAsUpdate(doc), [
+      {
+        type: 'set_text',
+        blockId: 'paragraph',
+        runs: [{ text: 'Existing' }, { text: ' text', bold: true }],
+      },
+    ]).update
+  );
+  t.deepEqual(paragraph.toDelta(), [
+    { insert: 'Existing', attributes: { reference } },
+    { insert: ' text', attributes: { bold: true } },
+  ]);
+});
+
+test('link and footnote range edits keep existing inline formatting and positions', t => {
+  const { doc, paragraph } = fixture();
+  t.teardown(() => doc.destroy());
+  paragraph.format(0, 8, { bold: true });
+  const edits = documentBlockUpdate(encodeStateAsUpdate(doc), [
+    {
+      type: 'set_link',
+      blockId: 'paragraph',
+      start: 0,
+      length: 8,
+      url: 'https://example.com',
+    },
+    {
+      type: 'replace_text',
+      blockId: 'paragraph',
+      start: 9,
+      length: 4,
+      runs: [{ text: ' ', footnote: { label: 'n', title: 'Reference' } }],
+    },
+  ]);
+  applyUpdate(doc, edits.update);
+  const [link, space, footnote] = paragraph.toDelta();
+  t.deepEqual(link, {
+    insert: 'Existing',
+    attributes: { bold: true, link: 'https://example.com' },
+  });
+  t.deepEqual(space, { insert: ' ' });
+  t.is(footnote.insert, ' ');
+  t.like(footnote.attributes.footnote, {
+    label: 'n',
+    reference: { title: 'Reference' },
+  });
+});
+
+test('an invalid cell rejects the whole update', t => {
+  const { doc, paragraph } = fixture();
+  t.teardown(() => doc.destroy());
+  t.throws(
+    () =>
+      documentBlockUpdate(encodeStateAsUpdate(doc), [
+        { type: 'set_text', blockId: 'paragraph', runs: [{ text: 'Changed' }] },
+        {
+          type: 'set_table_cell',
+          blockId: 'table',
+          row: 2,
+          column: 0,
+          runs: [],
+        },
+      ]),
+    { message: 'Table cell is out of range.' }
+  );
+  t.is(paragraph.toString(), 'Existing text');
+});
+
+test('template registration only changes the selected workspace property', t => {
+  const doc = new Doc();
+  t.teardown(() => doc.destroy());
+  const properties = doc.getMap('document');
+  properties.set('id', 'document');
+  properties.set('updatedBy', 'owner');
+  properties.set('$$DELETED', true);
+  doc.getMap('other').set('isTemplate', true);
+  t.false(readTemplateProperty(encodeStateAsUpdate(doc), 'document'));
+  applyUpdate(
+    doc,
+    templatePropertyUpdate(encodeStateAsUpdate(doc), 'document', true)
+  );
+  t.true(readTemplateProperty(encodeStateAsUpdate(doc), 'document'));
+  t.false(properties.has('$$DELETED'));
+  t.is(properties.get('updatedBy'), 'owner');
+  applyUpdate(
+    doc,
+    templatePropertyUpdate(encodeStateAsUpdate(doc), 'document', false)
+  );
+  t.false(readTemplateProperty(encodeStateAsUpdate(doc), 'document'));
+  t.true(readTemplateProperty(encodeStateAsUpdate(doc), 'other'));
+});

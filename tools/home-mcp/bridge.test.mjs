@@ -45,3 +45,52 @@ test('search spans configured credentials and reports sources', async () => {
   equal(result.isError, true);
   equal(calls.length, 2);
 });
+
+test('block editing tools require a workspace and use its credential', async () => {
+  const names = [
+    'read_document_block',
+    'update_document_blocks',
+    'set_document_template',
+  ];
+  const calls = [];
+  const bridge = createBridge(config, async (url, request) => {
+    const { method, params } = JSON.parse(request.body);
+    if (method === 'tools/list') {
+      return Response.json({
+        result: {
+          tools: names.map(name => ({
+            name,
+            inputSchema: { type: 'object', required: ['docId'] },
+          })),
+        },
+      });
+    }
+    calls.push([new URL(url).pathname, request.headers.authorization, params]);
+    return Response.json({ result: { content: [] } });
+  });
+
+  const { tools } = await bridge.list();
+  deepEqual(
+    tools.slice(1).map(tool => tool.name),
+    names
+  );
+  for (const tool of tools.slice(1)) {
+    deepEqual(tool.inputSchema.required, ['docId', 'workspace']);
+    equal((await bridge.call(tool.name, { docId: 'page' })).isError, true);
+  }
+  equal(calls.length, 0);
+
+  const edit = {
+    docId: 'page',
+    baseRevision: '1',
+    edits: [{ type: 'set_text', blockId: 'paragraph', runs: [] }],
+  };
+  await bridge.call('update_document_blocks', { workspace: 'second', ...edit });
+  deepEqual(calls, [
+    [
+      '/api/workspaces/two/mcp',
+      'Bearer secret-second',
+      { name: 'update_document_blocks', arguments: edit },
+    ],
+  ]);
+});

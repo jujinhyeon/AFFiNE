@@ -12,6 +12,7 @@ import {
 import { PermissionAccess } from '../../../core/permission';
 import { QuotaService } from '../../../core/quota';
 import { WorkspaceBlobStorage } from '../../../core/storage';
+import { getMime } from '../../../native';
 
 const maxUploadSize = 100 * 1024 * 1024;
 const uploadLifetimeMs = 5 * 60 * 1000;
@@ -108,13 +109,50 @@ export class McpUploadService {
       if (quota(file.size)) {
         throw new BlobInvalid('Attachment exceeds the workspace quota');
       }
-      await this.storage.put(workspaceId, file.sha256, bytes);
+      const mime = getMime(bytes.subarray(0, 4096));
+      await this.storage.put(
+        workspaceId,
+        file.sha256,
+        bytes,
+        mime.startsWith('image/') ? mime : undefined
+      );
     }
     const url = new URL(
       `/api/workspaces/${encodeURIComponent(workspaceId)}/blobs/${file.sha256}`,
       this.url.baseUrl
     ).href;
     return { ...file, docId, url };
+  }
+
+  async assertImageSources(workspaceId: string, sourceIds: string[]) {
+    for (const key of new Set(sourceIds)) {
+      const metadata = await this.storage.head(workspaceId, key);
+      if (metadata?.contentLength && metadata.contentType?.startsWith('image/'))
+        continue;
+      if (
+        metadata?.contentLength &&
+        metadata.contentLength <= maxUploadSize &&
+        metadata.contentType === 'application/octet-stream'
+      ) {
+        const { body } = await this.storage.get(workspaceId, key);
+        if (body) {
+          const chunks: Buffer[] = [];
+          let remaining = 4096;
+          try {
+            for await (const chunk of body) {
+              const bytes = Buffer.from(chunk).subarray(0, remaining);
+              chunks.push(bytes);
+              remaining -= bytes.length;
+              if (!remaining) break;
+            }
+          } finally {
+            body.destroy();
+          }
+          if (getMime(Buffer.concat(chunks)).startsWith('image/')) continue;
+        }
+      }
+      throw new BlobInvalid('Image source is not available in this workspace');
+    }
   }
 
   private validateTicket(credential: UploadCredential, ticket: string) {
