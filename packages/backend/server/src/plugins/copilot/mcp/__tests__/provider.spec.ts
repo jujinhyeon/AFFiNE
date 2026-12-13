@@ -139,6 +139,14 @@ test.serial(
         t.deepEqual(args, ['workspace', 'visible', true, 'member', '0']);
         return { success: true, currentRevision: '125' };
       },
+      getDocIcon: async (...args: unknown[]) => {
+        t.deepEqual(args, ['workspace', 'visible']);
+        return { icon: null, revision: '125' };
+      },
+      updateDocEmojiAtRevision: async (...args: unknown[]) => {
+        t.deepEqual(args, ['workspace', 'visible', '⚖️', 'member', '125']);
+        return { success: false, currentRevision: '126' };
+      },
     });
     const readOnly = await provider.for(
       'member',
@@ -148,6 +156,7 @@ test.serial(
     t.false(
       readOnly.tools.some(tool => tool.name === 'update_document_blocks')
     );
+    t.false(readOnly.tools.some(tool => tool.name === 'set_document_emoji'));
     const { tools } = await provider.for(
       'member',
       'workspace',
@@ -205,6 +214,35 @@ test.serial(
     t.like(JSON.parse(result.content[0]!.text), {
       success: true,
       templateRevision: '125',
+    });
+    const read = tools.find(tool => tool.name === 'read_document')!;
+    const icon = await read.execute(
+      { docId: 'visible', includeIcon: true },
+      options
+    );
+    t.like(JSON.parse(icon.content[0]!.text), {
+      icon: null,
+      iconRevision: '125',
+    });
+    const setEmoji = tools.find(tool => tool.name === 'set_document_emoji')!;
+    const editIcon = { docId: 'visible', emoji: '⚖️', iconRevision: '125' };
+    t.true(
+      (await setEmoji.execute({ ...editIcon, docId: 'private' }, options))
+        .isError
+    );
+    t.true(
+      (await setEmoji.execute({ ...editIcon, emoji: 'plain text' }, options))
+        .isError
+    );
+    t.true(
+      (await setEmoji.execute({ ...editIcon, emoji: '📝\u200d' }, options))
+        .isError
+    );
+    const iconConflict = await setEmoji.execute(editIcon, options);
+    t.true(iconConflict.isError);
+    t.deepEqual(JSON.parse(iconConflict.content[0]!.text), {
+      code: 'REVISION_CONFLICT',
+      currentIconRevision: '126',
     });
   }
 );

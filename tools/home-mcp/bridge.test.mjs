@@ -51,6 +51,7 @@ test('block editing tools require a workspace and use its credential', async () 
     'read_document_block',
     'update_document_blocks',
     'set_document_template',
+    'set_document_emoji',
   ];
   const calls = [];
   const bridge = createBridge(config, async (url, request) => {

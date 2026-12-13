@@ -118,6 +118,18 @@ export const documentTemplateEdit = z.strictObject({
   isTemplate: z.boolean(),
 });
 
+const emojiSequence = new RegExp('^\\p{RGI_Emoji}$', 'v');
+
+export const documentEmojiEdit = z.strictObject({
+  docId: id,
+  iconRevision: revision,
+  emoji: z
+    .string()
+    .min(1)
+    .max(64)
+    .refine(value => emojiSequence.test(value), 'Expected a single emoji.'),
+});
+
 export const documentBlockRead = z.strictObject({
   docId: id,
   blockId: id,

@@ -412,19 +412,45 @@ export function documentBlockUpdate(
 }
 
 export const docTemplatePropertiesId = 'db$docProperties';
+export const docExplorerIconsId = 'db$explorerIcon';
+
+function readWorkspaceRow<T>(
+  snapshot: Uint8Array,
+  id: string,
+  read: (row: YMap<unknown>) => T
+) {
+  const doc = new Doc();
+  try {
+    if (snapshot.length) applyUpdate(doc, snapshot);
+    return read(doc.getMap(id));
+  } finally {
+    doc.destroy();
+  }
+}
+
+function workspaceRowUpdate(
+  snapshot: Uint8Array,
+  id: string,
+  change: (row: YMap<unknown>) => boolean
+) {
+  const doc = new Doc();
+  try {
+    if (snapshot.length) applyUpdate(doc, snapshot);
+    const row = doc.getMap(id);
+    const before = encodeStateVector(doc);
+    const changed = doc.transact(() => change(row));
+    return changed ? encodeStateAsUpdate(doc, before) : new Uint8Array([0, 0]);
+  } finally {
+    doc.destroy();
+  }
+}
 
 function isRegisteredTemplate(row: YMap<unknown>) {
   return row.get('$$DELETED') !== true && row.get('isTemplate') === true;
 }
 
 export function readTemplateProperty(snapshot: Uint8Array, docId: string) {
-  const doc = new Doc();
-  try {
-    if (snapshot.length) applyUpdate(doc, snapshot);
-    return isRegisteredTemplate(doc.getMap(docId));
-  } finally {
-    doc.destroy();
-  }
+  return readWorkspaceRow(snapshot, docId, isRegisteredTemplate);
 }
 
 export function templatePropertyUpdate(
@@ -432,19 +458,37 @@ export function templatePropertyUpdate(
   docId: string,
   isTemplate: boolean
 ) {
-  const doc = new Doc();
-  try {
-    if (snapshot.length) applyUpdate(doc, snapshot);
-    const row = doc.getMap(docId);
-    if (isRegisteredTemplate(row) === isTemplate) return new Uint8Array([0, 0]);
-    const before = encodeStateVector(doc);
-    doc.transact(() => {
-      if (!row.has('id')) row.set('id', docId);
-      if (isTemplate) row.delete('$$DELETED');
-      row.set('isTemplate', isTemplate);
-    });
-    return encodeStateAsUpdate(doc, before);
-  } finally {
-    doc.destroy();
-  }
+  return workspaceRowUpdate(snapshot, docId, row => {
+    if (isRegisteredTemplate(row) === isTemplate) return false;
+    if (!row.has('id')) row.set('id', docId);
+    if (isTemplate) row.delete('$$DELETED');
+    row.set('isTemplate', isTemplate);
+    return true;
+  });
+}
+
+export function readDocumentIcon(snapshot: Uint8Array, docId: string) {
+  return readWorkspaceRow(snapshot, `doc:${docId}`, row =>
+    row.get('$$DELETED') === true ? null : (row.get('icon') ?? null)
+  );
+}
+
+export function emojiIconUpdate(
+  snapshot: Uint8Array,
+  docId: string,
+  emoji: string
+) {
+  const id = `doc:${docId}`;
+  const icon = { type: 'emoji', unicode: emoji };
+  return workspaceRowUpdate(snapshot, id, row => {
+    if (
+      row.get('$$DELETED') !== true &&
+      isDeepStrictEqual(row.get('icon'), icon)
+    )
+      return false;
+    if (!row.has('id')) row.set('id', id);
+    row.delete('$$DELETED');
+    row.set('icon', icon);
+    return true;
+  });
 }

@@ -10,7 +10,9 @@ import {
 
 import {
   documentBlockUpdate,
+  emojiIconUpdate,
   readDocumentBlock,
+  readDocumentIcon,
   readTemplateProperty,
   templatePropertyUpdate,
 } from '../structured-edit';
@@ -223,4 +225,26 @@ test('template registration only changes the selected workspace property', t => 
   );
   t.false(readTemplateProperty(encodeStateAsUpdate(doc), 'document'));
   t.true(readTemplateProperty(encodeStateAsUpdate(doc), 'other'));
+});
+
+test('emoji updates use the explorer icon record and leave other rows intact', t => {
+  const doc = new Doc();
+  t.teardown(() => doc.destroy());
+  const folder = { type: 'emoji', unicode: '📁' };
+  doc.getMap('folder:other').set('icon', folder);
+  doc.getMap('doc:document').set('$$DELETED', true);
+  t.is(readDocumentIcon(encodeStateAsUpdate(doc), 'document'), null);
+  applyUpdate(doc, emojiIconUpdate(encodeStateAsUpdate(doc), 'document', '⚖️'));
+  const snapshot = encodeStateAsUpdate(doc);
+  t.deepEqual(readDocumentIcon(snapshot, 'document'), {
+    type: 'emoji',
+    unicode: '⚖️',
+  });
+  t.is(doc.getMap('doc:document').get('id'), 'doc:document');
+  t.false(doc.getMap('doc:document').has('$$DELETED'));
+  t.deepEqual(doc.getMap('folder:other').get('icon'), folder);
+  t.deepEqual(
+    emojiIconUpdate(snapshot, 'document', '⚖️'),
+    new Uint8Array([0, 0])
+  );
 });

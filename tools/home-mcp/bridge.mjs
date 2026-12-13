@@ -14,6 +14,7 @@ const allowed = new Set([
   'update_document',
   'update_document_blocks',
   'set_document_template',
+  'set_document_emoji',
   'request_upload',
 ]);
 const protocols = new Set(['2025-11-25', '2025-06-18', '2025-03-26']);
