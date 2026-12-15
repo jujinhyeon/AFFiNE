@@ -1166,3 +1166,42 @@ test('gateway removes subscriptions on socket disconnect', async t => {
 
   t.is((gateway as any).subscriptions.size, 0);
 });
+
+test('disconnect while authorizing or joining cannot leave a subscription', async t => {
+  for (const phase of ['authorize', 'join']) {
+    const registry = new RealtimeRegistry();
+    const started = Promise.withResolvers<void>(),
+      finish = Promise.withResolvers<void>();
+    const pause = async () => {
+      started.resolve();
+      await finish.promise;
+    };
+    registry.registerTopic({
+      name: 'notification.count.changed',
+      input: z.object({}).strict(),
+      authorize: async () => {
+        if (phase === 'authorize') await pause();
+      },
+      room: () => 'user:u1:notification-count',
+    });
+    const gateway = createGateway(registry);
+    const client = {
+      id: 'socket-1',
+      disconnected: false,
+      join: async () => {
+        if (phase === 'join') await pause();
+      },
+    };
+    const result = gateway.onSubscribe(user, client as never, {
+      topic: 'notification.count.changed',
+      input: {},
+      clientVersion: '0.26.0',
+    });
+    await started.promise;
+    client.disconnected = true;
+    gateway.handleDisconnect(client as never);
+    finish.resolve();
+    await result;
+    t.is((gateway as any).subscriptions.size, 0);
+  }
+});

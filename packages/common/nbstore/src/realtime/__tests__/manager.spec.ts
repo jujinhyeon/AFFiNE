@@ -6,6 +6,7 @@ import { RealtimeManager } from '../manager';
 type Handler = (payload?: unknown) => void;
 
 class FakeSocket {
+  innerAvailable = true;
   readonly handlers = new Map<string, Handler>();
   readonly emitted: Array<{ event: string; payload: unknown }> = [];
   connected = true;
@@ -51,7 +52,11 @@ vi.mock('../../impls/cloud/socket', () => ({
   SocketConnection: class {
     static resetSharedConnection = resetSharedConnection;
 
-    readonly inner = { socket };
+    get inner() {
+      if (!socket.innerAvailable)
+        throw new Error('Connection has not been established');
+      return { socket };
+    }
     status = 'connected';
     readonly maybeConnection = { socket };
 
@@ -67,6 +72,7 @@ vi.mock('../../impls/cloud/socket', () => ({
 
 beforeEach(() => {
   vi.stubGlobal('BUILD_CONFIG', { appVersion: 'test' });
+  socket.innerAvailable = true;
   socket.handlers.clear();
   socket.emitted.length = 0;
   socket.nextRequestAck = { data: { count: 1 } };
@@ -421,4 +427,108 @@ test('failed reconnect only errors the affected subscription', async () => {
 
   firstSubscription.unsubscribe();
   secondSubscription.unsubscribe();
+});
+
+test('concurrent connects and ready callbacks share one resubscription pass', async () => {
+  const manager = new RealtimeManager();
+  const context = {
+    endpoint: 'http://server',
+    isSelfHosted: false,
+    authenticated: true,
+  };
+  manager.setContext(context);
+  const requests: Promise<unknown>[] = [];
+  const subscriptions = ['a', 'b', 'c'].map(docId =>
+    manager
+      .subscribe('doc.grants.changed', { workspaceId: 'space', docId })
+      .subscribe(event => {
+        if (
+          'type' in event &&
+          event.type === 'ready' &&
+          socket.nextSubscriptionId > 3 &&
+          requests.length < 20
+        ) {
+          requests.push(manager.request('notification.count.get', {}));
+        }
+      })
+  );
+  await vi.waitFor(() => expect(manager.getStatus().subscriptions).toBe(3));
+  manager.setContext({ ...context, endpoint: 'http://other-server' });
+  await Promise.all(
+    Array.from({ length: 10 }, () =>
+      manager.request('notification.count.get', {})
+    )
+  );
+  await Promise.all(requests);
+  expect(
+    socket.emitted.filter(e => e.event === 'realtime:subscribe')
+  ).toHaveLength(6);
+  expect(requests).toHaveLength(3);
+  subscriptions.forEach(s => s.unsubscribe());
+});
+
+test('a cancelled subscription stays cancelled after a delayed acknowledgement', async () => {
+  const manager = new RealtimeManager();
+  manager.setContext({
+    endpoint: 'http://server',
+    isSelfHosted: false,
+    authenticated: true,
+  });
+  const subscription = manager
+    .subscribe('notification.count.changed', {})
+    .subscribe();
+  await vi.waitFor(() => expect(manager.getStatus().subscriptions).toBe(1));
+  const ack = Promise.withResolvers<unknown>();
+  socket.subscribeAcks.push(ack.promise);
+  socket.emit('connect');
+  subscription.unsubscribe();
+  ack.resolve({ data: { subscriptionId: 'late' } });
+  await vi.waitFor(() =>
+    expect(socket.emitted.at(-1)?.payload).toMatchObject({
+      subscriptionId: 'late',
+    })
+  );
+  expect(manager.getStatus().subscriptions).toBe(0);
+});
+
+test('a previous connection cannot overwrite a newer subscription', async () => {
+  const manager = new RealtimeManager();
+  manager.setContext({
+    endpoint: 'http://server',
+    isSelfHosted: false,
+    authenticated: true,
+  });
+  const subscription = manager
+    .subscribe('notification.count.changed', {})
+    .subscribe();
+  await vi.waitFor(() => expect(manager.getStatus().subscriptions).toBe(1));
+  const ack = Promise.withResolvers<unknown>();
+  socket.subscribeAcks.push(ack.promise);
+  socket.emit('connect');
+  socket.emit('connect');
+  await vi.waitFor(() => expect(socket.nextSubscriptionId).toBe(2));
+  ack.resolve({ data: { subscriptionId: 'stale' } });
+  await manager.request('notification.count.get', {});
+  subscription.unsubscribe();
+  expect(socket.emitted.at(-1)?.payload).toMatchObject({
+    subscriptionId: 'sub-2',
+  });
+  expect(manager.getStatus().subscriptions).toBe(0);
+});
+
+test('reconnect before the connection wrapper is ready restores the socket and permits offline teardown', async () => {
+  const manager = new RealtimeManager();
+  manager.setContext({
+    endpoint: 'http://server',
+    isSelfHosted: false,
+    authenticated: true,
+  });
+  const sub = manager.subscribe('notification.count.changed', {}).subscribe();
+  await vi.waitFor(() => expect(manager.getStatus().subscriptions).toBe(1));
+  socket.innerAvailable = false;
+  socket.emit('connect');
+  await vi.waitFor(() => expect(socket.nextSubscriptionId).toBe(2));
+  socket.connected = false;
+  sub.unsubscribe();
+  expect(manager.getStatus().subscriptions).toBe(0);
 });

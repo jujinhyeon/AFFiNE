@@ -13,7 +13,7 @@ import type {
 import { getRealtimeInputKey } from '@affine/realtime';
 import { Observable, Subject } from 'rxjs';
 
-import { SocketConnection } from '../impls/cloud/socket';
+import { type Socket, SocketConnection } from '../impls/cloud/socket';
 
 const DEFAULT_REQUEST_TIMEOUT = 10_000;
 
@@ -35,9 +35,12 @@ function rejectAck(error: { name?: string; message?: string; code?: string }) {
 export class RealtimeManager {
   private context?: RealtimeContext;
   private socketConnection?: SocketConnection;
+  private activeSocket?: Socket;
   private socketKey?: string;
   private lastError?: { name: string; message: string };
   private subscriptionsNeedResubscribe = false;
+  private resubscription?: Promise<void>;
+  private generation = 0;
   private readonly subscriptions = new Map<
     string,
     {
@@ -208,8 +211,8 @@ export class RealtimeManager {
         const currentSubscriptionId = subscriptionId;
         this.subscriptions.delete(currentSubscriptionId);
         subject$?.complete();
-        if (this.socketConnection?.inner?.socket.connected) {
-          this.socketConnection.inner.socket
+        if (this.activeSocket?.connected) {
+          this.activeSocket
             .emitWithAck('realtime:unsubscribe', {
               subscriptionId: currentSubscriptionId,
               topic,
@@ -253,15 +256,29 @@ export class RealtimeManager {
       this.socketConnection.connect();
     }
 
-    await this.socketConnection.waitForConnected(signal);
-    this.socketConnection.inner.socket.off('realtime:event', this.handleEvent);
-    this.socketConnection.inner.socket.on('realtime:event', this.handleEvent);
-    this.socketConnection.inner.socket.off('connect', this.handleReconnect);
-    this.socketConnection.inner.socket.on('connect', this.handleReconnect);
+    const connection = this.socketConnection;
+    await connection.waitForConnected(signal);
+    if (connection !== this.socketConnection)
+      throw new Error('Realtime connection changed');
+    const socket = connection.inner.socket;
+    if (this.activeSocket !== socket) {
+      this.detachSocket();
+      this.activeSocket = socket;
+      socket.on('realtime:event', this.handleEvent);
+      socket.on('connect', this.handleReconnect);
+    }
     if (this.subscriptionsNeedResubscribe && this.context.authenticated) {
       await this.resubscribeAll();
     }
-    return this.socketConnection.inner.socket;
+    if (connection !== this.socketConnection)
+      throw new Error('Realtime connection changed');
+    return socket;
+  }
+
+  private detachSocket() {
+    this.activeSocket?.off('realtime:event', this.handleEvent);
+    this.activeSocket?.off('connect', this.handleReconnect);
+    this.activeSocket = undefined;
   }
 
   private readonly handleEvent = (event: RealtimeEvent) => {
@@ -276,19 +293,38 @@ export class RealtimeManager {
   };
 
   private readonly handleReconnect = () => {
+    this.generation++;
+    this.resubscription = undefined;
     this.resubscribeAll().catch(error => {
       this.lastError = normalizeError(error);
     });
   };
 
   private async resubscribeAll() {
-    const socket = this.socketConnection?.inner.socket;
+    const socket = this.activeSocket;
     if (!socket?.connected || this.subscriptions.size === 0) {
       return;
     }
 
+    if (this.resubscription) {
+      return this.resubscription;
+    }
+    const generation = this.generation;
+    this.resubscription = this.restoreSubscriptions(socket, generation).finally(
+      () => {
+        if (this.generation === generation) {
+          this.resubscription = undefined;
+        }
+      }
+    );
+    return this.resubscription;
+  }
+
+  private async restoreSubscriptions(socket: Socket, generation: number) {
     const subscriptions = Array.from(this.subscriptions.entries());
     for (const [subscriptionId, subscription] of subscriptions) {
+      if (generation !== this.generation || !socket.connected) return;
+      if (this.subscriptions.get(subscriptionId) !== subscription) continue;
       try {
         const ack = await socket.emitWithAck('realtime:subscribe', {
           topic: subscription.topic,
@@ -299,6 +335,18 @@ export class RealtimeManager {
           throw rejectAck(ack.error);
         }
 
+        if (generation !== this.generation || !socket.connected) return;
+        if (this.subscriptions.get(subscriptionId) !== subscription) {
+          if (!this.subscriptions.has(ack.data.subscriptionId)) {
+            await socket.emitWithAck('realtime:unsubscribe', {
+              subscriptionId: ack.data.subscriptionId,
+              topic: subscription.topic,
+              input: subscription.input,
+              clientVersion: BUILD_CONFIG.appVersion,
+            });
+          }
+          continue;
+        }
         this.subscriptions.delete(subscriptionId);
         this.subscriptions.set(ack.data.subscriptionId, subscription);
         subscription.onResubscribed(ack.data.subscriptionId);
@@ -306,26 +354,22 @@ export class RealtimeManager {
           type: 'ready',
         });
       } catch (error) {
+        if (generation !== this.generation || !socket.connected) return;
+        if (this.subscriptions.get(subscriptionId) !== subscription) continue;
         this.lastError = normalizeError(error);
         this.subscriptions.delete(subscriptionId);
         subscription.subject$.error(error);
       }
     }
-    this.subscriptionsNeedResubscribe = false;
+    if (generation === this.generation)
+      this.subscriptionsNeedResubscribe = false;
   }
 
   private resetConnection() {
-    if (this.socketConnection) {
-      this.socketConnection.maybeConnection?.socket.off(
-        'realtime:event',
-        this.handleEvent
-      );
-      this.socketConnection.maybeConnection?.socket.off(
-        'connect',
-        this.handleReconnect
-      );
-      this.socketConnection.disconnect(true);
-    }
+    this.generation++;
+    this.resubscription = undefined;
+    this.detachSocket();
+    this.socketConnection?.disconnect(true);
     this.socketConnection = undefined;
     this.socketKey = undefined;
     this.subscriptionsNeedResubscribe = this.subscriptions.size > 0;
