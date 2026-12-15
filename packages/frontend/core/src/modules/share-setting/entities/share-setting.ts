@@ -4,7 +4,13 @@ import type {
   WorkspaceConfigSnapshot,
   WorkspaceInviteLinkSnapshot,
 } from '@affine/realtime';
-import { Entity, LiveData } from '@toeverything/infra';
+import {
+  backoffRetry,
+  Entity,
+  fromPromise,
+  LiveData,
+} from '@toeverything/infra';
+import { firstValueFrom, fromEvent, takeUntil, timeout } from 'rxjs';
 
 import { RealtimeLiveQuery } from '../../cloud/realtime/live-query';
 import type { WorkspaceService } from '../../workspace';
@@ -28,7 +34,12 @@ export class WorkspaceShareSetting extends Entity {
   >({
     request: signal => this.requestWorkspaceConfig(signal),
     subscribe: () =>
-      this.store.subscribeWorkspaceConfig(this.workspaceService.workspace.id),
+      this.store
+        .subscribeWorkspaceConfig(this.workspaceService.workspace.id)
+        .pipe(
+          timeout({ first: 10_000 }),
+          backoffRetry({ count: 5, delay: 500 })
+        ),
     applySnapshot: value => {
       this.error$.next(null);
       this.enableAi$.next(value.enableAi);
@@ -69,6 +80,7 @@ export class WorkspaceShareSetting extends Entity {
   ) {
     super();
     this.configLiveQuery.start();
+    this.configLiveQuery.revalidate();
   }
 
   revalidate = () => {
@@ -153,12 +165,18 @@ export class WorkspaceShareSetting extends Entity {
   private async requestWorkspaceConfig(signal: AbortSignal) {
     this.isLoading$.setValue(true);
     try {
-      return await this.store.fetchWorkspaceConfig(
-        this.workspaceService.workspace.id,
-        signal
+      return await firstValueFrom(
+        fromPromise(requestSignal =>
+          this.store.fetchWorkspaceConfig(
+            this.workspaceService.workspace.id,
+            requestSignal
+          )
+        ).pipe(backoffRetry(), takeUntil(fromEvent(signal, 'abort')))
       );
     } finally {
-      this.isLoading$.setValue(false);
+      if (!signal.aborted) {
+        this.isLoading$.setValue(false);
+      }
     }
   }
 }

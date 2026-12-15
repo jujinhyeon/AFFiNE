@@ -98,6 +98,7 @@ function fixture(
     acquire: async () => ({ async [Symbol.asyncDispose]() {} }),
   } as unknown as Mutex;
   const policy = {
+    assertWorkspaceEnabled: async () => null,
     hasQuota: async () => quota,
   } as unknown as ConversationPolicy;
   const runtime = {

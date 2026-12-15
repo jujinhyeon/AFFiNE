@@ -299,6 +299,7 @@ export class ChatSessionService {
   }
 
   async create(options: ChatSessionOptions): Promise<string> {
+    await this.conversationPolicy.assertWorkspaceEnabled(options.workspaceId);
     const sessionId = randomUUID();
     const prompt = await this.prompts.get(options.promptName);
     if (!prompt) {
@@ -378,6 +379,10 @@ export class ChatSessionService {
     if (!state) {
       throw new CopilotSessionNotFound();
     }
+
+    await this.conversationPolicy.assertWorkspaceEnabled(
+      state.conversation.workspaceId
+    );
 
     let turns = state.turns;
     if (options.latestMessageId) {
@@ -527,6 +532,13 @@ export class ChatSessionService {
           turns,
         })
       ) {
+        return;
+      }
+
+      const workspace = await this.models.workspace.get(
+        conversation.workspaceId
+      );
+      if (workspace?.enableAi === false) {
         return;
       }
 
