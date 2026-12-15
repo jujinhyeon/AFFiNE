@@ -15,6 +15,7 @@ import { URLHelper } from '../helpers';
 import { AFFiNELogger } from '../logger';
 import { SocketIoRedis } from '../redis';
 import { WEBSOCKET_OPTIONS } from './options';
+import { limitSubscriptions } from './subscriptions';
 
 export class SocketIoAdapter extends IoAdapter {
   constructor(private readonly app: INestApplication) {
@@ -69,6 +70,11 @@ export class SocketIoAdapter extends IoAdapter {
           });
       });
     }
+
+    server.use((socket, next) => {
+      limitSubscriptions(socket);
+      next();
+    });
 
     const pubClient = this.app.get(SocketIoRedis);
     const subClient = pubClient.duplicate();

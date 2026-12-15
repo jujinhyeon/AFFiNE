@@ -117,8 +117,10 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayDisconnect {
     const handler = this.registry.getTopic(envelope.topic);
     const input = handler.input.parse(envelope.input);
     await handler.authorize(user, input as never);
+    if (client.disconnected) return;
     const room = handler.room(user, input as never);
     await client.join(room);
+    if (client.disconnected) return;
     const subscriptionId = `${client.id}:${envelope.topic}:${getRealtimeInputKey(input)}`;
     this.subscriptions.set(subscriptionId, {
       socketId: client.id,
