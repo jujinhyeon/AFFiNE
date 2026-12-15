@@ -10,6 +10,7 @@ import {
   SYNCED_DEFAULT_WIDTH,
 } from '@blocksuite/affine-model';
 
+export const BLOCK_ANCHOR_HIGHLIGHT_ATTR = 'data-block-anchor-highlight';
 export const BLOCK_CHILDREN_CONTAINER_PADDING_LEFT = 24;
 export const EDGELESS_BLOCK_CHILD_PADDING = 24;
 export const EDGELESS_BLOCK_CHILD_BORDER_WIDTH = 2;

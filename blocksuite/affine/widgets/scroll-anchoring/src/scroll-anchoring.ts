@@ -1,7 +1,8 @@
-import type { DocMode } from '@blocksuite/affine-model';
+import { type DocMode, TableModelFlavour } from '@blocksuite/affine-model';
+import { BLOCK_ANCHOR_HIGHLIGHT_ATTR } from '@blocksuite/affine-shared/consts';
 import { HighlightSelection } from '@blocksuite/affine-shared/selection';
 import { Bound, deserializeXYWH } from '@blocksuite/global/gfx';
-import { WidgetComponent } from '@blocksuite/std';
+import { type BlockComponent, WidgetComponent } from '@blocksuite/std';
 import { GfxControllerIdentifier, type GfxModel } from '@blocksuite/std/gfx';
 import { computed, signal } from '@preact/signals-core';
 import { cssVarV2 } from '@toeverything/theme/v2';
@@ -51,6 +52,10 @@ export class AffineScrollAnchoringWidget extends WidgetComponent {
 
   #listened = false;
 
+  #highlightedTable: BlockComponent | null = null;
+
+  #pendingPageAnchor: Anchor | null = null;
+
   readonly #requestUpdateFn = () => this.requestUpdate();
 
   readonly #resizeObserver: ResizeObserver = new ResizeObserver(
@@ -77,7 +82,7 @@ export class AffineScrollAnchoringWidget extends WidgetComponent {
 
   #getBoundsInPage(id: string) {
     const blockComponent = this.std.view.getBlock(id);
-    if (!blockComponent) return;
+    if (!blockComponent || blockComponent.flavour === TableModelFlavour) return;
 
     const container = this.host;
     const containerRect = container.getBoundingClientRect();
@@ -148,35 +153,36 @@ export class AffineScrollAnchoringWidget extends WidgetComponent {
     this.anchorBounds$.value = bounds;
   }
 
-  #moveToAnchorInPage(id: string) {
-    const blockComponent = this.std.view.getBlock(id);
-    if (!blockComponent) {
-      if (!this.#listened) return;
+  #clearTableHighlight() {
+    this.#highlightedTable?.removeAttribute(BLOCK_ANCHOR_HIGHLIGHT_ATTR);
+    this.#highlightedTable = null;
+  }
 
-      // listen for document updates
-      const subscription = this.std.store.slots.blockUpdated.subscribe(v => {
-        if (v.type === 'add' && v.id === id) {
-          subscription.unsubscribe();
-          this.#moveToAnchorInPage(id);
-        }
+  #updatePageAnchor(blockComponent: BlockComponent, anchor: Anchor) {
+    if (this.#pendingPageAnchor === anchor) {
+      this.#pendingPageAnchor = null;
+
+      // use `requestAnimationFrame` to better scroll to the target
+      // because sometimes it is impossible to scroll to the target
+      requestAnimationFrame(() => {
+        if (this.anchor$.peek() !== anchor) return;
+
+        this.std.view.getBlock(anchor.id)?.scrollIntoView({
+          behavior: 'instant',
+          block: 'center',
+        });
       });
-      this.disposables.add(subscription);
-      return;
+
+      this.#listened = false;
+      this.anchorBounds$.value = Bound.fromDOMRect(
+        blockComponent.getBoundingClientRect()
+      );
     }
 
-    // use `requestAnimationFrame` to better scroll to the target
-    // because sometimes it is impossible to scroll to the target
-    requestAnimationFrame(() => {
-      blockComponent.scrollIntoView({
-        behavior: 'instant',
-        block: 'center',
-      });
-    });
-
-    this.#listened = false;
-    this.anchorBounds$.value = Bound.fromDOMRect(
-      blockComponent.getBoundingClientRect()
-    );
+    if (anchor.highlight && blockComponent.flavour === TableModelFlavour) {
+      this.#highlightedTable = blockComponent;
+      blockComponent.setAttribute(BLOCK_ANCHOR_HIGHLIGHT_ATTR, '');
+    }
   }
 
   override connectedCallback() {
@@ -200,17 +206,30 @@ export class AffineScrollAnchoringWidget extends WidgetComponent {
     );
 
     this.disposables.add(
+      this.std.view.viewUpdated.subscribe(({ id, type, method, view }) => {
+        const anchor = this.anchor$.peek();
+        if (type !== 'block' || anchor?.mode !== 'page' || anchor.id !== id)
+          return;
+
+        this.#clearTableHighlight();
+        if (method === 'add') this.#updatePageAnchor(view, anchor);
+        this.requestUpdate();
+      })
+    );
+
+    this.disposables.add(
       this.anchor$.subscribe(anchor => {
+        this.#clearTableHighlight();
+        this.#pendingPageAnchor = anchor?.mode === 'page' ? anchor : null;
         if (!anchor) return;
 
-        const { mode, id } = anchor;
-
-        if (mode === 'page') {
-          this.#moveToAnchorInPage(id);
+        if (anchor.mode === 'page') {
+          const block = this.std.view.getBlock(anchor.id);
+          if (block) this.#updatePageAnchor(block, anchor);
           return;
         }
 
-        this.#moveToAnchorInEdgeless(id);
+        this.#moveToAnchorInEdgeless(anchor.id);
       })
     );
 
@@ -237,6 +256,7 @@ export class AffineScrollAnchoringWidget extends WidgetComponent {
   }
 
   override disconnectedCallback() {
+    this.#clearTableHighlight();
     super.disconnectedCallback();
     this.#resizeObserver.disconnect();
   }

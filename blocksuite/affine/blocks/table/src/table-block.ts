@@ -1,6 +1,12 @@
-import { CaptionedBlockComponent } from '@blocksuite/affine-components/caption';
+import {
+  CaptionedBlockComponent,
+  SelectedStyle,
+} from '@blocksuite/affine-components/caption';
 import type { TableBlockModel } from '@blocksuite/affine-model';
-import { EDGELESS_TOP_CONTENTEDITABLE_SELECTOR } from '@blocksuite/affine-shared/consts';
+import {
+  BLOCK_ANCHOR_HIGHLIGHT_ATTR,
+  EDGELESS_TOP_CONTENTEDITABLE_SELECTOR,
+} from '@blocksuite/affine-shared/consts';
 import { DocModeProvider } from '@blocksuite/affine-shared/services';
 import { VirtualPaddingController } from '@blocksuite/affine-shared/utils';
 import { IS_MOBILE } from '@blocksuite/global/env';
@@ -11,6 +17,7 @@ import {
 } from '@blocksuite/std/inline';
 import { signal } from '@preact/signals-core';
 import { html, nothing } from 'lit';
+import { property } from 'lit/decorators.js';
 import { ref } from 'lit/directives/ref.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { styleMap } from 'lit/directives/style-map.js';
@@ -20,6 +27,7 @@ import {
   rowStyle,
   table,
   tableContainer,
+  tableContent,
   tableWrapper,
 } from './table-block-css';
 import { TableDataManager } from './table-data-manager';
@@ -34,6 +42,11 @@ export class TableBlockComponent extends CaptionedBlockComponent<TableBlockModel
     }
     return this._dataManager;
   }
+
+  protected override accessor selectedStyle = SelectedStyle.None;
+
+  @property({ type: Boolean, attribute: BLOCK_ANCHOR_HIGHLIGHT_ATTR })
+  accessor anchorHighlighted = false;
 
   selectionController = new SelectionController(this);
 
@@ -217,9 +230,9 @@ export class TableBlockComponent extends CaptionedBlockComponent<TableBlockModel
         })}
       >
         <div
+          class=${tableContent}
           style=${styleMap({
-            paddingLeft: `${virtualPadding}px`,
-            paddingRight: `${virtualPadding}px`,
+            '--affine-table-virtual-padding': `${virtualPadding}px`,
             marginLeft:
               !this.model.props.textAlign$.value ||
               this.model.props.textAlign$?.value === 'left'
@@ -230,7 +243,6 @@ export class TableBlockComponent extends CaptionedBlockComponent<TableBlockModel
               this.model.props.textAlign$?.value === 'right'
                 ? undefined
                 : 'auto',
-            width: 'max-content',
           })}
         >
           <table class=${tableWrapper} ${ref(this.table$)}>
@@ -284,6 +296,9 @@ export class TableBlockComponent extends CaptionedBlockComponent<TableBlockModel
               .getAreaRect=${this.getAreaRect}
             ></affine-table-selection-layer>`}
           </table>
+          <affine-block-selection
+            .selected=${this.selected$.value || this.anchorHighlighted}
+          ></affine-block-selection>
         </div>
       </div>
     `;

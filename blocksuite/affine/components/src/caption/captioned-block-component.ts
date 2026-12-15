@@ -13,6 +13,7 @@ import { styles } from './styles.js';
 export enum SelectedStyle {
   Background = 'Background',
   Border = 'Border',
+  None = 'None',
 }
 
 export class CaptionedBlockComponent<
