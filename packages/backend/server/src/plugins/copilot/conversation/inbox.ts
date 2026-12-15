@@ -8,12 +8,12 @@ import {
   sniffMime,
 } from '../../../base';
 import { PermissionAccess } from '../../../core/permission';
-import { Models } from '../../../models';
 import { processImage } from '../../../native';
 import { CompatSubmissionStore } from '../compat/submission-store';
 import type { PromptMessage } from '../providers/types';
 import { ChatSessionService } from '../session';
 import { CopilotStorage } from '../storage';
+import { ConversationPolicy } from './policy';
 
 const COPILOT_IMAGE_MAX_EDGE = 1536;
 
@@ -31,7 +31,7 @@ export class ConversationInboxService {
   constructor(
     private readonly chatSession: ChatSessionService,
     private readonly ac: PermissionAccess,
-    private readonly models: Models,
+    private readonly policy: ConversationPolicy,
     private readonly storage: CopilotStorage,
     private readonly submissions: CompatSubmissionStore
   ) {}
@@ -45,6 +45,9 @@ export class ConversationInboxService {
       throw new BadRequestException('Session not found');
     }
 
+    const workspace = await this.policy.assertWorkspaceEnabled(
+      session.config.workspaceId
+    );
     const attachments: PromptMessage['attachments'] = options.attachments || [];
     const blobs = await Promise.all(
       options.blob ? [options.blob] : options.blobs || []
@@ -61,10 +64,7 @@ export class ConversationInboxService {
       (focusSelectors === undefined
         ? session.config.focus.selectors.length > 0
         : Array.isArray(focusSelectors) && focusSelectors.length > 0);
-    if (
-      hasWorkspaceContext &&
-      !(await this.models.workspace.get(session.config.workspaceId))
-    ) {
+    if (hasWorkspaceContext && !workspace) {
       throw new BadRequestException(
         "Local workspaces don't support attachments or references."
       );

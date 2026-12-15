@@ -2,7 +2,10 @@ import '../../plugins/copilot';
 
 import { randomUUID } from 'node:crypto';
 
-import { createCopilotMessageMutation } from '@affine/graphql';
+import {
+  createCopilotMessageMutation,
+  setEnableAiMutation,
+} from '@affine/graphql';
 import { McpAccessMode, PrismaClient } from '@prisma/client';
 import type { TestFn } from 'ava';
 import ava from 'ava';
@@ -79,6 +82,42 @@ test('disabled copilot hides its server feature and rejects every API transport'
     config.copilot.enabled = true;
     feature.onConfigChanged({ updates: { copilot: { enabled: true } } });
   }
+});
+
+test('the workspace AI setting controls new and existing conversations', async t => {
+  const { app } = t.context;
+  await app.signupV1();
+  const workspace = await createWorkspace(app);
+  const otherWorkspace = await createWorkspace(app);
+  const createSession = (workspaceId: string) =>
+    createCopilotSession(app, workspaceId, null, 'Chat With AFFiNE AI');
+
+  const sessionId = await createSession(workspace.id);
+  const messageId = await createCopilotMessage(app, sessionId, 'hello');
+  const setEnableAi = (enableAi: boolean) =>
+    app.gql({
+      query: setEnableAiMutation,
+      variables: { id: workspace.id, enableAi },
+    });
+
+  await setEnableAi(false);
+  const disabled = { message: 'Copilot is disabled in this workspace.' };
+  await t.throwsAsync(createSession(workspace.id), disabled);
+  await t.throwsAsync(chatWithText(app, sessionId, messageId), disabled);
+  await t.throwsAsync(
+    app.gql({
+      query: createCopilotMessageMutation,
+      variables: { options: { sessionId, content: 'another message' } },
+    }),
+    disabled
+  );
+  t.truthy(await createSession(otherWorkspace.id));
+
+  await setEnableAi(true);
+  t.is(
+    await chatWithText(app, sessionId, messageId),
+    'generate text to text stream'
+  );
 });
 
 test('session, message, local context restriction and durable history share one public contract', async t => {

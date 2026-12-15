@@ -342,6 +342,7 @@ export class ConversationHost {
     if (!session || session.config.userId !== userId) {
       throw new CopilotSessionNotFound();
     }
+    await this.policy.assertWorkspaceEnabled(session.config.workspaceId);
     const appended = await this.appendSessionMessage(
       userId,
       session,

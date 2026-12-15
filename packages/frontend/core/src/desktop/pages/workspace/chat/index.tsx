@@ -17,6 +17,7 @@ import { NotificationServiceImpl } from '@affine/core/blocksuite/view-extensions
 import { useAIChatConfig } from '@affine/core/components/hooks/affine/use-ai-chat-config';
 import { useAISpecs } from '@affine/core/components/hooks/affine/use-ai-specs';
 import { useAISubscribe } from '@affine/core/components/hooks/affine/use-ai-subscribe';
+import { useEnableAI } from '@affine/core/components/hooks/affine/use-enable-ai';
 import {
   AIDraftService,
   AIModelService,
@@ -100,6 +101,17 @@ function useMockStd() {
 }
 
 export const Component = () => {
+  const enableAI = useEnableAI();
+  const view = useService(ViewService).view;
+
+  useEffect(() => {
+    if (enableAI === false) view.history.replace('/all');
+  }, [enableAI, view]);
+
+  return enableAI ? <WorkspaceChat /> : null;
+};
+
+const WorkspaceChat = () => {
   const t = useI18n();
   const framework = useFramework();
   const [isBodyProvided, setIsBodyProvided] = useState(false);

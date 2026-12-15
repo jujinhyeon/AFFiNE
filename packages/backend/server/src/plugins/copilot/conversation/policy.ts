@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { CopilotQuotaExceeded } from '../../../base';
+import { ActionForbidden, CopilotQuotaExceeded } from '../../../base';
 import { QuotaService } from '../../../core/quota/service';
 import { Models } from '../../../models';
 import type { Turn } from '../core';
@@ -12,6 +12,14 @@ export class ConversationPolicy {
     private readonly models: Models,
     private readonly quota: QuotaService
   ) {}
+
+  async assertWorkspaceEnabled(workspaceId: string) {
+    const workspace = await this.models.workspace.get(workspaceId);
+    if (workspace?.enableAi === false) {
+      throw new ActionForbidden('Copilot is disabled in this workspace.');
+    }
+    return workspace;
+  }
 
   async getQuota(userId: string) {
     const quota = await this.quota.getUserQuota(userId);
