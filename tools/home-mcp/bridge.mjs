@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
+
+import { uploadFile, uploadTool } from './upload.mjs';
 
 const text = value => ({
   content: [{ type: 'text', text: JSON.stringify(value) }],
@@ -22,7 +25,7 @@ const allowed = new Set([
 ]);
 const protocols = new Set(['2025-11-25', '2025-06-18', '2025-03-26']);
 
-export function createBridge(config, request = fetch) {
+export function createBridge(config, request = fetch, uploads) {
   const origin = new URL(config.server);
   if (origin.protocol !== 'https:' || origin.origin !== config.server) {
     throw new Error('Configure a single HTTPS wiki origin');
@@ -67,8 +70,12 @@ export function createBridge(config, request = fetch) {
     );
     for (const outcome of results) {
       if (outcome.status === 'rejected') continue;
-      for (const tool of outcome.value.tools) {
-        if (!allowed.has(tool.name)) continue;
+      const available = [...outcome.value.tools];
+      if (uploads && available.some(tool => tool.name === 'request_upload')) {
+        available.push(uploadTool);
+      }
+      for (const tool of available) {
+        if (tool !== uploadTool && !allowed.has(tool.name)) continue;
         definitions.set(tool.name, {
           ...tool,
           inputSchema: {
@@ -105,12 +112,52 @@ export function createBridge(config, request = fetch) {
   async function call(name, args = {}) {
     if (name === 'list_workspaces')
       return text({ workspaces: Array.from(credentials.keys()) });
-    if (!allowed.has(name)) return failed('Unknown tool');
+    if (!allowed.has(name) && !(uploads && name === uploadTool.name))
+      return failed('Unknown tool');
     const { workspace, ...toolArgs } = args;
     if (workspace !== undefined) {
       const credential = credentials.get(workspace);
       if (!credential) return failed('Unknown workspace');
       try {
+        if (name === uploadTool.name) {
+          const path = `/api/workspaces/${encodeURIComponent(credential.id)}/mcp/uploads`;
+          const saved = await uploadFile(
+            uploads,
+            toolArgs,
+            args =>
+              rpc(credential, 'tools/call', {
+                name: 'request_upload',
+                arguments: args,
+              }),
+            (ticket, body) =>
+              request(new URL(path, origin), {
+                method: 'PUT',
+                redirect: 'error',
+                signal: AbortSignal.timeout(180000),
+                headers: {
+                  authorization: `Bearer ${credential.token}`,
+                  'x-affine-upload-ticket': ticket,
+                  'content-type': 'application/octet-stream',
+                },
+                body,
+              })
+          );
+          if (saved.unconfirmed) {
+            return {
+              ...text({
+                ...saved,
+                message:
+                  'Upload not confirmed. Check the workspace blob against SHA-256 before retrying.',
+                checkUrl: new URL(
+                  `/api/workspaces/${encodeURIComponent(credential.id)}/blobs/${saved.sha256}`,
+                  origin
+                ).href,
+              }),
+              isError: true,
+            };
+          }
+          return text(saved);
+        }
         return await rpc(credential, 'tools/call', {
           name,
           arguments: toolArgs,
@@ -150,7 +197,11 @@ export function createBridge(config, request = fetch) {
 
 async function serve() {
   const configPath = process.argv[2];
-  const bridge = createBridge(JSON.parse(await readFile(configPath, 'utf8')));
+  const bridge = createBridge(
+    JSON.parse(await readFile(configPath, 'utf8')),
+    fetch,
+    join(dirname(configPath), 'uploads')
+  );
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of lines) {
     let message;

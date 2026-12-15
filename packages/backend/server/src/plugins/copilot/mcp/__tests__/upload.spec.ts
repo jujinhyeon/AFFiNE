@@ -102,3 +102,22 @@ test('an existing generic blob must contain an image to be used as an image sour
   await t.throwsAsync(upload.assertImageSources('space', ['note']));
   await t.throwsAsync(upload.assertImageSources('other', ['photo']));
 });
+
+test('artifact files must exist in the selected workspace', async t => {
+  const deps = [
+    null,
+    null,
+    null,
+    null,
+    {
+      head: async (space: string, key: string) =>
+        space === 'space' && key === 'present' ? { contentLength: 10 } : null,
+    },
+  ] as unknown as ConstructorParameters<typeof McpUploadService>;
+  const service = new McpUploadService(...deps);
+  await t.notThrowsAsync(service.assertArtifactSources('space', ['present']));
+  await t.throwsAsync(service.assertArtifactSources('other', ['present']));
+  await t.throwsAsync(
+    service.assertArtifactSources('space', ['present', 'missing'])
+  );
+});

@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
 
+import { artifact } from '../../../core/doc/artifact';
 import { workspaceTables } from '../../../core/doc/workspace-organization';
 
 const id = z.string().min(1).max(512);
@@ -36,7 +37,7 @@ const run = z
           .string()
           .min(1)
           .max(80)
-          .regex(/^[^\s\[\]\\]+$/u),
+          .regex(/^[^\s[\]\\]+$/u),
         title: z.string().min(1).max(2048),
         description: z.string().max(8192).optional(),
         url: inlineLink
@@ -81,6 +82,21 @@ export const documentBlockEdits = z.strictObject({
   edits: z
     .array(
       z.discriminatedUnion('type', [
+        z.strictObject({
+          type: z.literal('insert_artifact'),
+          afterBlockId: id.optional(),
+          artifact,
+        }),
+        z.strictObject({
+          type: z.literal('update_artifact'),
+          blockId: id,
+          artifact,
+        }),
+        z.strictObject({
+          type: z.literal('restore_artifact'),
+          blockId: id,
+          version: z.number().int().positive(),
+        }),
         z.strictObject({ type: z.literal('set_text'), blockId: id, runs }),
         z.strictObject({
           type: z.literal('replace_text'),

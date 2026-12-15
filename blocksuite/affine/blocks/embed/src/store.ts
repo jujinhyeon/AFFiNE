@@ -3,6 +3,7 @@ import {
   StoreExtensionProvider,
 } from '@blocksuite/affine-ext-loader';
 import {
+  ArtifactBlockSchemaExtension,
   EmbedFigmaBlockSchemaExtension,
   EmbedGithubBlockSchemaExtension,
   EmbedHtmlBlockSchemaExtension,
@@ -29,6 +30,7 @@ export class EmbedStoreExtension extends StoreExtensionProvider {
     context.register([
       EmbedSyncedDocBlockSchemaExtension,
       EmbedLinkedDocBlockSchemaExtension,
+      ArtifactBlockSchemaExtension,
       EmbedHtmlBlockSchemaExtension,
       EmbedIframeBlockSchemaExtension,
       EmbedGithubBlockSchemaExtension,

@@ -661,7 +661,7 @@ export class WorkspaceMcpProvider {
         name: 'update_document_blocks',
         title: 'Update Document Blocks',
         description:
-          'Edit rich text, table cells, headings, and images without replacing the document body. Replace a text block with a table when legacy table syntax was stored as plain text. Read with includeBlockIds first. Row and column indices are zero-based and include the heading row. Image source IDs must come from the same workspace.',
+          'Edit rich text, table cells, headings, images and HTML artifacts without replacing the document body. Replace a text block with a table when legacy table syntax was stored as plain text. Read with includeBlockIds first. Row and column indices are zero-based and include the heading row. Use upload_file SHA-256 values for htmlId and each asset id. Supply all assets on update. Restore by one-based version. File IDs must come from the same workspace.',
         parser: documentBlockEdits,
         inputSchema: toJSONSchema(documentBlockEdits, { target: 'draft-7' }),
         execute: async ({ docId, baseRevision, edits }, options) => {
@@ -682,6 +682,18 @@ export class WorkspaceMcpProvider {
             return 'sourceId' in edit && edit.sourceId ? [edit.sourceId] : [];
           });
           try {
+            const files = edits.flatMap(edit =>
+              'artifact' in edit
+                ? [
+                    edit.artifact.htmlId,
+                    ...edit.artifact.assets.map(asset => asset.id),
+                  ]
+                : []
+            );
+            if (files.length) {
+              await workspace.assert('Workspace.Blobs.Write');
+              await this.uploads.assertArtifactSources(workspaceId, files);
+            }
             if (images.length) {
               await workspace.assert('Workspace.Blobs.Write');
               await this.uploads.assertImageSources(workspaceId, images);

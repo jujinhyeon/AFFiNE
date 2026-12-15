@@ -23,7 +23,16 @@ export const mcpUploadFile = z
       .string()
       .min(1)
       .max(255)
-      .regex(/^[^/\\\u0000-\u001f\u007f]+$/u),
+      .refine(
+        name =>
+          ![...name].some(
+            c =>
+              c === '/' ||
+              c === '\\' ||
+              c.charCodeAt(0) < 32 ||
+              c.charCodeAt(0) === 127
+          )
+      ),
     size: z.number().int().positive().max(maxUploadSize),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
   })
@@ -122,6 +131,16 @@ export class McpUploadService {
       this.url.baseUrl
     ).href;
     return { ...file, docId, url };
+  }
+
+  async assertArtifactSources(workspaceId: string, ids: string[]) {
+    for (const key of new Set(ids)) {
+      const metadata = await this.storage.head(workspaceId, key);
+      if (!metadata?.contentLength || metadata.contentLength > maxUploadSize)
+        throw new BlobInvalid(
+          'Artifact file is not available in this workspace'
+        );
+    }
   }
 
   async assertImageSources(workspaceId: string, sourceIds: string[]) {

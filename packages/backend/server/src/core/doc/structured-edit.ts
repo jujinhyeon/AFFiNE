@@ -11,6 +11,8 @@ import {
   Text,
 } from 'yjs';
 
+import { artifactHistory, type ArtifactVersion } from './artifact';
+
 export interface InlineRun {
   text: string;
   bold?: true;
@@ -36,7 +38,47 @@ export interface InlineRun {
 
 type TableCell = { row: number; column: number };
 
+function versionsOf(block: YMap<unknown>): ArtifactVersion[] {
+  return artifactHistory.parse(JSON.parse(String(block.get('prop:versions'))));
+}
+
+export function artifactIndex(snapshot: Uint8Array) {
+  const doc = new Doc();
+  try {
+    applyUpdate(doc, snapshot);
+    return [...doc.getMap('blocks').entries()].flatMap(([blockId, block]) => {
+      if (
+        !(block instanceof YMap) ||
+        block.get('sys:flavour') !== 'affine:artifact'
+      )
+        return [];
+      let versions: ArtifactVersion[];
+      try {
+        versions = versionsOf(block);
+      } catch {
+        return [{ blockId, title: '', version: 0 }];
+      }
+      return [
+        {
+          blockId,
+          title: versions[versions.length - 1].title,
+          version: versions.length,
+        },
+      ];
+    });
+  } finally {
+    doc.destroy();
+  }
+}
+
 export type DocumentBlockEdit =
+  | {
+      type: 'insert_artifact';
+      afterBlockId?: string;
+      artifact: ArtifactVersion;
+    }
+  | { type: 'update_artifact'; blockId: string; artifact: ArtifactVersion }
+  | { type: 'restore_artifact'; blockId: string; version: number }
   | { type: 'set_text'; blockId: string; runs: InlineRun[] }
   | {
       type: 'replace_text';
@@ -442,6 +484,9 @@ export function readDocumentBlock(
           : {}),
       };
     }
+    if (flavour === 'affine:artifact') {
+      return { flavour, versions: versionsOf(block) };
+    }
     if (flavour === 'affine:image') {
       return {
         flavour,
@@ -502,7 +547,7 @@ export function documentBlockUpdate(
           inserted.push(id);
           continue;
         }
-        if (edit.type === 'insert_image') {
+        if (edit.type === 'insert_image' || edit.type === 'insert_artifact') {
           const after = edit.afterBlockId;
           const { children, index } = notePlacement(
             blocks,
@@ -511,21 +556,29 @@ export function documentBlockUpdate(
           const id = nanoid();
           blocks.set(
             id,
-            new YMap<unknown>([
-              ['sys:id', id],
-              ['sys:flavour', 'affine:image'],
-              ['sys:version', 1],
-              ['sys:children', new YArray()],
-              ['prop:sourceId', edit.sourceId],
-              ['prop:caption', edit.caption ?? ''],
-              ['prop:width', 0],
-              ['prop:height', 0],
-              ['prop:index', 'a0'],
-              ['prop:xywh', '[0,0,0,0]'],
-              ['prop:lockedBySelf', false],
-              ['prop:rotate', 0],
-              ['prop:size', -1],
-            ])
+            edit.type === 'insert_artifact'
+              ? new YMap<unknown>([
+                  ['sys:id', id],
+                  ['sys:flavour', 'affine:artifact'],
+                  ['sys:version', 1],
+                  ['sys:children', new YArray()],
+                  ['prop:versions', JSON.stringify([edit.artifact])],
+                ])
+              : new YMap<unknown>([
+                  ['sys:id', id],
+                  ['sys:flavour', 'affine:image'],
+                  ['sys:version', 1],
+                  ['sys:children', new YArray()],
+                  ['prop:sourceId', edit.sourceId],
+                  ['prop:caption', edit.caption ?? ''],
+                  ['prop:width', 0],
+                  ['prop:height', 0],
+                  ['prop:index', 'a0'],
+                  ['prop:xywh', '[0,0,0,0]'],
+                  ['prop:lockedBySelf', false],
+                  ['prop:rotate', 0],
+                  ['prop:size', -1],
+                ])
           );
           children.insert(index, [id]);
           if (after) insertedAfter.set(after, id);
@@ -561,6 +614,19 @@ export function documentBlockUpdate(
           setRichText(block, 'prop:text', edit.runs);
         } else if (edit.type === 'replace_text' || edit.type === 'set_link') {
           editTextRange(block, edit);
+        } else if (
+          (edit.type === 'update_artifact' ||
+            edit.type === 'restore_artifact') &&
+          flavour === 'affine:artifact'
+        ) {
+          const versions = versionsOf(block);
+          const next =
+            edit.type === 'update_artifact'
+              ? edit.artifact
+              : versions[edit.version - 1];
+          if (!next) throw new Error('Artifact version not found.');
+          if (!isDeepStrictEqual(versions[versions.length - 1], next))
+            block.set('prop:versions', JSON.stringify([...versions, next]));
         } else if (edit.type === 'update_image' && flavour === 'affine:image') {
           if (
             edit.sourceId !== undefined &&

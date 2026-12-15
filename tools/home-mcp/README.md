@@ -56,3 +56,43 @@ Codex와 Claude Code에서 `node tools/home-mcp/bridge.mjs <설정 파일>`을 �
 `request_upload`는 파일의 이름, 바이트 수, SHA-256을 받는다. 결과의 URL에 `PUT`으로 파일을 보낸다. 요청에 기존 MCP 토큰의 `Authorization`, `Content-Type: application/octet-stream`, `X-Affine-Upload-Ticket` 헤더를 넣는다. 업로드 응답의 파일 URL을 문서에 추가한다.
 
 자체 호스팅 서버에서 쓰기를 켜려면 `AFFINE_MCP_WRITE_ENABLED=true`와 워크스페이스별 읽기·쓰기 토큰이 필요하다.
+
+## 로컬 파일 업로드
+
+브리지 설정 파일과 같은 디렉터리에 `uploads` 디렉터리를 만든다. 소유자만 접근하도록 권한을 0700으로 지정한다. 올릴 파일을 이 디렉터리에 복사한다.
+
+`upload_file`에 워크스페이스, 문서 ID, 파일 이름을 전달한다.
+
+```json
+{ "workspace": "personal", "page": "문서 ID", "name": "model.glb" }
+```
+
+브리지가 SHA-256을 계산하고 업로드 티켓을 받아 파일을 전송한다. 크기는 1바이트부터 100MiB까지 허용한다. 하위 경로, 숨김 파일, 심볼릭 링크, 하드 링크는 거부한다. 브리지는 전송 후에도 로컬 파일을 보존한다.
+
+응답의 `url`을 문서에 넣으려면 `update_document`에 최신 `baseRevision`과 수정한 본문을 전달한다. 업로드만으로 문서 본문이 바뀌지는 않는다. 첨부 URL에는 워크스페이스의 기존 공유 설정이 적용된다.
+
+전송 중 연결이 끊기거나 서버가 5xx를 반환하면 `unconfirmed: true` 오류가 올 수 있다. 다시 전송하기 전에 로그인한 위키에서 `checkUrl`로 파일을 받아 `sha256`과 대조한다. 이 URL은 파일 저장 여부를 확인할 때만 쓴다.
+
+## HTML 아티팩트
+
+`upload_file`로 UTF-8 HTML 파일과 장면, 이미지 등 필요한 파일을 각각 올린다. 응답의 `sha256`을 HTML의 `htmlId`와 첨부의 `id`에 넣는다. `read_document`에서 `includeBlockIds`와 `includeRevision`을 켜고 `update_document_blocks`에 최신 `baseRevision`을 전달한다.
+
+다음 예시는 `edits` 배열에 넣을 항목이다. ID는 업로드 결과로 바꾼다.
+
+```json
+{
+  "type": "insert_artifact",
+  "artifact": {
+    "title": "배선도",
+    "htmlId": "<HTML SHA-256>",
+    "assets": [{ "name": "room.glb", "id": "<GLB SHA-256>" }]
+  }
+}
+```
+
+- 문서 끝에 추가하려면 `afterBlockId`를 생략한다. 지정한 블록 뒤에 넣으려면 해당 ID를 사용한다.
+- HTML 안에서 `await window.artifact.file('room.glb')`로 Blob을 받는다. Three.js에서는 이 Blob의 `arrayBuffer()`를 `GLTFLoader.parseAsync`에 전달한다. 이미지에는 `<img data-asset="room.png">`를 쓸 수 있다. `window.artifact.url(name)`으로 만든 임시 URL은 사용 후 `URL.revokeObjectURL`로 해제한다.
+- 각 버전에 첨부를 최대 128개 등록한다. 첨부 이름에는 영문, 숫자, 밑줄, 하이픈과 첫 글자를 제외한 마침표를 사용한다. 파일이 없으면 `assets`에 빈 배열을 넣는다.
+- 미리보기는 스크립트를 실행한다. 신뢰하는 HTML만 등록한다. 외부 스크립트와 네트워크 요청은 제한하므로 필요한 라이브러리를 HTML에 번들로 넣는다. 인증 정보나 서명 URL은 HTML에 넣지 않는다.
+- `read_document_block`으로 버전을 읽는다. `update_artifact`에 `blockId`와 첨부 목록을 포함한 새 `artifact`를 전달한다. `restore_artifact`에 `blockId`와 1부터 시작하는 `version`을 넣으면 이전 내용을 최신 버전으로 복원한다. 현재 내용과 같으면 버전이 늘지 않는다.
+- 아티팩트를 보존하기 위해 해당 문서의 Markdown 전체 교체를 막는다. 본문도 `update_document_blocks`로 수정한다.
