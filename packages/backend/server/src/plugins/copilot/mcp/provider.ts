@@ -289,7 +289,7 @@ export class WorkspaceMcpProvider {
       name: 'read_document_block',
       title: 'Read Document Block',
       description:
-        'Read an editable block, including rich text attributes or the dimensions of a table. Pass zero-based cell coordinates to read one table cell.',
+        'Read an editable block, including HTML code and preview state, rich text attributes or the dimensions of a table. Pass zero-based cell coordinates to read one table cell.',
       parser: documentBlockRead,
       inputSchema: toJSONSchema(documentBlockRead, { target: 'draft-7' }),
       execute: async ({ docId, blockId, cell }, options) => {
@@ -661,7 +661,7 @@ export class WorkspaceMcpProvider {
         name: 'update_document_blocks',
         title: 'Update Document Blocks',
         description:
-          'Edit rich text, table cells, headings, images and HTML artifacts without replacing the document body. Replace a text block with a table when legacy table syntax was stored as plain text. Read with includeBlockIds first. Row and column indices are zero-based and include the heading row. Use upload_file SHA-256 values for htmlId and each asset id. Supply all assets on update. Restore by one-based version. File IDs must come from the same workspace.',
+          'Use insert_html or update_html with trusted HTML source for the built-in AFFiNE code block with preview on. The preview runs scripts via affine.run. Do not include secrets. Edit rich text, table cells, headings, images and attachment-based artifacts without replacing the document body. Replace a text block with a table when legacy table syntax was stored as plain text. Read with includeBlockIds first. Row and column indices are zero-based and include the heading row. Use upload_file SHA-256 values for htmlId and each asset id. Supply all assets on update. Restore by one-based version. File IDs must come from the same workspace.',
         parser: documentBlockEdits,
         inputSchema: toJSONSchema(documentBlockEdits, { target: 'draft-7' }),
         execute: async ({ docId, baseRevision, edits }, options) => {

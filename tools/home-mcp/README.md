@@ -73,7 +73,24 @@ Codex와 Claude Code에서 `node tools/home-mcp/bridge.mjs <설정 파일>`을 �
 
 전송 중 연결이 끊기거나 서버가 5xx를 반환하면 `unconfirmed: true` 오류가 올 수 있다. 다시 전송하기 전에 로그인한 위키에서 `checkUrl`로 파일을 받아 `sha256`과 대조한다. 이 URL은 파일 저장 여부를 확인할 때만 쓴다.
 
-## HTML 아티팩트
+## AFFiNE 문서에서 HTML 미리보기
+
+에이전트가 만든 HTML을 문서 안에서 바로 보려면 `update_document_blocks`의 `edits`에 다음 항목을 넣는다. `html`에는 마크다운 코드 울타리 없이 HTML 원문을 넣는다.
+
+```json
+{
+  "type": "insert_html",
+  "html": "<!DOCTYPE html><html><body><h1>미리보기</h1></body></html>"
+}
+```
+
+노트 바로 아래에 있는 블록의 ID를 `afterBlockId`에 지정하면 해당 블록 뒤에 추가한다. 생략하면 첫 번째 노트 끝에 추가한다. 문서에 노트가 없으면 삽입할 수 없다. AFFiNE는 HTML 코드 블록의 미리보기를 켜고 소스와 미리보기 전환 기능을 제공한다.
+
+`read_document_block`으로 원문과 미리보기 상태를 확인한다. 수정할 때는 `update_html`에 기존 `blockId`와 새 `html`을 넣는다. 수정하면 블록이 펼쳐지고 미리보기가 다시 켜진다.
+
+기본 미리보기는 `affine.run`에서 불러온 프레임에 HTML을 전달한다. 신뢰하는 HTML만 사용한다. 인증 정보와 비공개 자료는 넣지 않는다.
+
+## 첨부 파일을 사용하는 사용자 정의 아티팩트
 
 `upload_file`로 UTF-8 HTML 파일과 장면, 이미지 등 필요한 파일을 각각 올린다. 응답의 `sha256`을 HTML의 `htmlId`와 첨부의 `id`에 넣는다. `read_document`에서 `includeBlockIds`와 `includeRevision`을 켜고 `update_document_blocks`에 최신 `baseRevision`을 전달한다.
 

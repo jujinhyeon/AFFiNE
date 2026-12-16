@@ -482,3 +482,74 @@ test('native Markdown reads retain the article and identify the artifact for MCP
   t.true(result.markdown.includes('Design'));
   t.deepEqual(result.unknownBlocks, []);
 });
+
+test('HTML inserts use the built-in code preview and edits retain the block and surrounding content', t => {
+  const { doc, blocks, noteChildren, paragraph } = fixture();
+  t.teardown(() => doc.destroy());
+  const snapshot = () => encodeStateAsUpdate(doc);
+  const html = '<!doctype html>\n<button>확인</button>\n';
+  const { update, inserted } = documentBlockUpdate(snapshot(), [
+    { type: 'insert_html', afterBlockId: 'paragraph', html },
+    { type: 'insert_html', afterBlockId: 'paragraph', html: '<p>Second</p>' },
+  ]);
+  applyUpdate(doc, update);
+  const [blockId, second] = inserted;
+  t.deepEqual(noteChildren.toArray(), ['paragraph', blockId, second, 'table']);
+  const code = blocks.get(blockId) as YMap<unknown>;
+  t.is(code.get('sys:version'), 1);
+  t.true(code.get('prop:text') instanceof Text);
+  t.true(code.get('sys:children') instanceof YArray);
+  t.deepEqual(readDocumentBlock(snapshot(), blockId), {
+    flavour: 'affine:code',
+    language: 'html',
+    preview: true,
+    html,
+  });
+  code.set('prop:preview', false);
+  code.set('prop:collapsed', true);
+  const edit = {
+    type: 'update_html' as const,
+    blockId,
+    html: '<p>Updated</p>',
+  };
+  applyUpdate(doc, documentBlockUpdate(snapshot(), [edit]).update);
+  t.deepEqual(readDocumentBlock(snapshot(), blockId), {
+    flavour: 'affine:code',
+    language: 'html',
+    preview: true,
+    html: edit.html,
+  });
+  t.is(code.get('prop:collapsed'), false);
+  t.is(blocks.get(blockId), code);
+  t.is(paragraph.toString(), 'Existing text');
+  t.deepEqual(
+    documentBlockUpdate(snapshot(), [edit]).update,
+    new Uint8Array([0, 0])
+  );
+  t.throws(() =>
+    documentBlockUpdate(snapshot(), [{ ...edit, blockId: 'paragraph' }])
+  );
+  code.set('prop:language', 'javascript');
+  t.throws(() => documentBlockUpdate(snapshot(), [edit]));
+});
+
+test('native Markdown identifies the HTML preview block for subsequent MCP edits', t => {
+  const doc = new Doc();
+  t.teardown(() => doc.destroy());
+  const snapshot = createDocWithMarkdown('Page', 'Article', 'doc');
+  const { update, inserted } = documentBlockUpdate(snapshot, [
+    { type: 'insert_html', html: '<p>Design</p>' },
+  ]);
+  applyUpdate(doc, snapshot);
+  applyUpdate(doc, update);
+  const result = parseDocToMarkdownFromDocSnapshot(
+    'workspace',
+    'doc',
+    encodeStateAsUpdate(doc),
+    true
+  );
+  t.true(result.markdown.includes('Article'));
+  t.true(result.markdown.includes(inserted[0]));
+  t.true(result.markdown.includes('<p>Design</p>'));
+  t.deepEqual(result.unknownBlocks, []);
+});

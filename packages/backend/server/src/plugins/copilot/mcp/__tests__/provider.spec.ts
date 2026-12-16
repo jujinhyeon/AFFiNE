@@ -255,6 +255,27 @@ test.serial(
     );
     t.deepEqual(artifactChecks, [[artifact.htmlId, asset.id]]);
     t.is(writes, 2);
+    const htmlEdit = { type: 'insert_html', html: '<p>Preview</p>' };
+    for (const input of [
+      { ...target, edits: [{ ...htmlEdit, html: '  ' }] },
+      { ...target, docId: 'private', edits: [htmlEdit] },
+    ]) {
+      t.true((await block.execute(input, options)).isError);
+    }
+    t.is(writes, 2);
+    const htmlConflict = await block.execute(
+      {
+        ...target,
+        edits: [
+          htmlEdit,
+          { type: 'update_html', blockId: 'code', html: '<p>Edited</p>' },
+        ],
+      },
+      options
+    );
+    t.is(JSON.parse(htmlConflict.content[0]!.text).code, 'REVISION_CONFLICT');
+    t.is(writes, 3);
+    t.deepEqual(artifactChecks, [[artifact.htmlId, asset.id]]);
     const result = await template.execute(
       {
         docId: 'visible',

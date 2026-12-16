@@ -72,6 +72,8 @@ export function artifactIndex(snapshot: Uint8Array) {
 }
 
 export type DocumentBlockEdit =
+  | { type: 'insert_html'; afterBlockId?: string; html: string }
+  | { type: 'update_html'; blockId: string; html: string }
   | {
       type: 'insert_artifact';
       afterBlockId?: string;
@@ -484,6 +486,16 @@ export function readDocumentBlock(
           : {}),
       };
     }
+    if (flavour === 'affine:code' && block.get('prop:language') === 'html') {
+      const text = block.get('prop:text');
+      if (!(text instanceof Text)) throw new Error('Invalid HTML code block.');
+      return {
+        flavour,
+        language: 'html',
+        preview: block.get('prop:preview') === true,
+        html: text.toString(),
+      };
+    }
     if (flavour === 'affine:artifact') {
       return { flavour, versions: versionsOf(block) };
     }
@@ -547,39 +559,45 @@ export function documentBlockUpdate(
           inserted.push(id);
           continue;
         }
-        if (edit.type === 'insert_image' || edit.type === 'insert_artifact') {
+        if (
+          edit.type === 'insert_image' ||
+          edit.type === 'insert_artifact' ||
+          edit.type === 'insert_html'
+        ) {
           const after = edit.afterBlockId;
           const { children, index } = notePlacement(
             blocks,
             after ? (insertedAfter.get(after) ?? after) : undefined
           );
           const id = nanoid();
-          blocks.set(
-            id,
-            edit.type === 'insert_artifact'
-              ? new YMap<unknown>([
-                  ['sys:id', id],
-                  ['sys:flavour', 'affine:artifact'],
-                  ['sys:version', 1],
-                  ['sys:children', new YArray()],
-                  ['prop:versions', JSON.stringify([edit.artifact])],
-                ])
-              : new YMap<unknown>([
-                  ['sys:id', id],
-                  ['sys:flavour', 'affine:image'],
-                  ['sys:version', 1],
-                  ['sys:children', new YArray()],
-                  ['prop:sourceId', edit.sourceId],
-                  ['prop:caption', edit.caption ?? ''],
-                  ['prop:width', 0],
-                  ['prop:height', 0],
-                  ['prop:index', 'a0'],
-                  ['prop:xywh', '[0,0,0,0]'],
-                  ['prop:lockedBySelf', false],
-                  ['prop:rotate', 0],
-                  ['prop:size', -1],
-                ])
-          );
+          const block = new YMap<unknown>([
+            ['sys:id', id],
+            ['sys:version', 1],
+            ['sys:children', new YArray()],
+          ]);
+          if (edit.type === 'insert_html') {
+            block.set('sys:flavour', 'affine:code');
+            block.set('prop:language', 'html');
+            block.set('prop:preview', true);
+            block.set('prop:wrap', false);
+            block.set('prop:caption', '');
+            block.set('prop:text', new Text(edit.html));
+          } else if (edit.type === 'insert_artifact') {
+            block.set('sys:flavour', 'affine:artifact');
+            block.set('prop:versions', JSON.stringify([edit.artifact]));
+          } else {
+            block.set('sys:flavour', 'affine:image');
+            block.set('prop:sourceId', edit.sourceId);
+            block.set('prop:caption', edit.caption ?? '');
+            block.set('prop:width', 0);
+            block.set('prop:height', 0);
+            block.set('prop:index', 'a0');
+            block.set('prop:xywh', '[0,0,0,0]');
+            block.set('prop:lockedBySelf', false);
+            block.set('prop:rotate', 0);
+            block.set('prop:size', -1);
+          }
+          blocks.set(id, block);
           children.insert(index, [id]);
           if (after) insertedAfter.set(after, id);
           inserted.push(id);
@@ -627,6 +645,16 @@ export function documentBlockUpdate(
           if (!next) throw new Error('Artifact version not found.');
           if (!isDeepStrictEqual(versions[versions.length - 1], next))
             block.set('prop:versions', JSON.stringify([...versions, next]));
+        } else if (
+          edit.type === 'update_html' &&
+          flavour === 'affine:code' &&
+          block.get('prop:language') === 'html'
+        ) {
+          setRichText(block, 'prop:text', [{ text: edit.html }]);
+          if (block.get('prop:collapsed') === true)
+            block.set('prop:collapsed', false);
+          if (block.get('prop:preview') !== true)
+            block.set('prop:preview', true);
         } else if (edit.type === 'update_image' && flavour === 'affine:image') {
           if (
             edit.sourceId !== undefined &&
