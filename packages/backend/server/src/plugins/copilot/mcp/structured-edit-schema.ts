@@ -75,6 +75,10 @@ const textOffset = z.number().int().nonnegative().max(4_000_000);
 const tableIndex = z.number().int().nonnegative().max(10000);
 const tableCell = z.strictObject({ row: tableIndex, column: tableIndex });
 const caption = z.string().max(4096);
+const html = z
+  .string()
+  .min(1)
+  .refine(value => value.trim().length > 0, 'HTML source is empty.');
 
 export const documentBlockEdits = z.strictObject({
   docId: id,
@@ -82,6 +86,16 @@ export const documentBlockEdits = z.strictObject({
   edits: z
     .array(
       z.discriminatedUnion('type', [
+        z.strictObject({
+          type: z.literal('insert_html'),
+          afterBlockId: id.optional(),
+          html,
+        }),
+        z.strictObject({
+          type: z.literal('update_html'),
+          blockId: id,
+          html,
+        }),
         z.strictObject({
           type: z.literal('insert_artifact'),
           afterBlockId: id.optional(),
