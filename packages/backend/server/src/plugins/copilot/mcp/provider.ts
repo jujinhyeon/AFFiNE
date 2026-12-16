@@ -661,7 +661,7 @@ export class WorkspaceMcpProvider {
         name: 'update_document_blocks',
         title: 'Update Document Blocks',
         description:
-          'Use insert_html or update_html with trusted HTML source for the built-in AFFiNE code block with preview on. The preview runs scripts via affine.run. Do not include secrets. Edit rich text, table cells, headings, images and attachment-based artifacts without replacing the document body. Replace a text block with a table when legacy table syntax was stored as plain text. Read with includeBlockIds first. Row and column indices are zero-based and include the heading row. Use upload_file SHA-256 values for htmlId and each asset id. Supply all assets on update. Restore by one-based version. File IDs must come from the same workspace.',
+          'Use insert_html or update_html with trusted HTML source for the built-in AFFiNE code block with preview on. The preview runs scripts via affine.run. Do not include secrets. Use insert_attachment with file {name,size,sha256} from upload_file. Use remove_leaf only for a direct child of a note with matching expectedFlavour. Edit rich text, table cells, headings and images without replacing the document body. Replace a text block with a table when legacy table syntax was stored as plain text. Read with includeBlockIds first. Row and column indices are zero-based and include the heading row. Image source IDs must come from the same workspace.',
         parser: documentBlockEdits,
         inputSchema: toJSONSchema(documentBlockEdits, { target: 'draft-7' }),
         execute: async ({ docId, baseRevision, edits }, options) => {
@@ -682,17 +682,15 @@ export class WorkspaceMcpProvider {
             return 'sourceId' in edit && edit.sourceId ? [edit.sourceId] : [];
           });
           try {
-            const files = edits.flatMap(edit =>
-              'artifact' in edit
-                ? [
-                    edit.artifact.htmlId,
-                    ...edit.artifact.assets.map(asset => asset.id),
-                  ]
-                : []
+            const attachments = edits.flatMap(edit =>
+              edit.type === 'insert_attachment' ? [edit.file] : []
             );
-            if (files.length) {
+            if (attachments.length) {
               await workspace.assert('Workspace.Blobs.Write');
-              await this.uploads.assertArtifactSources(workspaceId, files);
+              await this.uploads.assertAttachmentSources(
+                workspaceId,
+                attachments
+              );
             }
             if (images.length) {
               await workspace.assert('Workspace.Blobs.Write');

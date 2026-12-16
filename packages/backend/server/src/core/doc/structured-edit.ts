@@ -11,8 +11,6 @@ import {
   Text,
 } from 'yjs';
 
-import { artifactHistory, type ArtifactVersion } from './artifact';
-
 export interface InlineRun {
   text: string;
   bold?: true;
@@ -38,49 +36,15 @@ export interface InlineRun {
 
 type TableCell = { row: number; column: number };
 
-function versionsOf(block: YMap<unknown>): ArtifactVersion[] {
-  return artifactHistory.parse(JSON.parse(String(block.get('prop:versions'))));
-}
-
-export function artifactIndex(snapshot: Uint8Array) {
-  const doc = new Doc();
-  try {
-    applyUpdate(doc, snapshot);
-    return [...doc.getMap('blocks').entries()].flatMap(([blockId, block]) => {
-      if (
-        !(block instanceof YMap) ||
-        block.get('sys:flavour') !== 'affine:artifact'
-      )
-        return [];
-      let versions: ArtifactVersion[];
-      try {
-        versions = versionsOf(block);
-      } catch {
-        return [{ blockId, title: '', version: 0 }];
-      }
-      return [
-        {
-          blockId,
-          title: versions[versions.length - 1].title,
-          version: versions.length,
-        },
-      ];
-    });
-  } finally {
-    doc.destroy();
-  }
-}
-
 export type DocumentBlockEdit =
+  | { type: 'remove_leaf'; blockId: string; expectedFlavour: string }
+  | {
+      type: 'insert_attachment';
+      afterBlockId?: string;
+      file: { name: string; size: number; sha256: string };
+    }
   | { type: 'insert_html'; afterBlockId?: string; html: string }
   | { type: 'update_html'; blockId: string; html: string }
-  | {
-      type: 'insert_artifact';
-      afterBlockId?: string;
-      artifact: ArtifactVersion;
-    }
-  | { type: 'update_artifact'; blockId: string; artifact: ArtifactVersion }
-  | { type: 'restore_artifact'; blockId: string; version: number }
   | { type: 'set_text'; blockId: string; runs: InlineRun[] }
   | {
       type: 'replace_text';
@@ -496,8 +460,13 @@ export function readDocumentBlock(
         html: text.toString(),
       };
     }
-    if (flavour === 'affine:artifact') {
-      return { flavour, versions: versionsOf(block) };
+    if (flavour === 'affine:attachment') {
+      return {
+        flavour,
+        sourceId: block.get('prop:sourceId'),
+        name: block.get('prop:name'),
+        size: block.get('prop:size'),
+      };
     }
     if (flavour === 'affine:image') {
       return {
@@ -559,10 +528,25 @@ export function documentBlockUpdate(
           inserted.push(id);
           continue;
         }
+        if (edit.type === 'remove_leaf') {
+          const block = blocks.get(edit.blockId);
+          if (
+            !(block instanceof YMap) ||
+            block.get('sys:flavour') !== edit.expectedFlavour
+          )
+            throw new Error('Block type does not match.');
+          const nested = block.get('sys:children');
+          if (!(nested instanceof YArray) || nested.length)
+            throw new Error('Expected a leaf block.');
+          const { children, index } = notePlacement(blocks, edit.blockId, true);
+          children.delete(index, 1);
+          blocks.delete(edit.blockId);
+          continue;
+        }
         if (
           edit.type === 'insert_image' ||
-          edit.type === 'insert_artifact' ||
-          edit.type === 'insert_html'
+          edit.type === 'insert_html' ||
+          edit.type === 'insert_attachment'
         ) {
           const after = edit.afterBlockId;
           const { children, index } = notePlacement(
@@ -582,20 +566,28 @@ export function documentBlockUpdate(
             block.set('prop:wrap', false);
             block.set('prop:caption', '');
             block.set('prop:text', new Text(edit.html));
-          } else if (edit.type === 'insert_artifact') {
-            block.set('sys:flavour', 'affine:artifact');
-            block.set('prop:versions', JSON.stringify([edit.artifact]));
           } else {
-            block.set('sys:flavour', 'affine:image');
-            block.set('prop:sourceId', edit.sourceId);
-            block.set('prop:caption', edit.caption ?? '');
-            block.set('prop:width', 0);
-            block.set('prop:height', 0);
+            if (edit.type === 'insert_attachment') {
+              block.set('sys:flavour', 'affine:attachment');
+              block.set('prop:sourceId', edit.file.sha256);
+              block.set('prop:name', edit.file.name);
+              block.set('prop:size', edit.file.size);
+              block.set('prop:type', 'application/octet-stream');
+              block.set('prop:embed', false);
+              block.set('prop:style', 'horizontalThin');
+              block.set('prop:footnoteIdentifier', null);
+            } else {
+              block.set('sys:flavour', 'affine:image');
+              block.set('prop:sourceId', edit.sourceId);
+              block.set('prop:caption', edit.caption ?? '');
+              block.set('prop:width', 0);
+              block.set('prop:height', 0);
+              block.set('prop:size', -1);
+            }
             block.set('prop:index', 'a0');
             block.set('prop:xywh', '[0,0,0,0]');
             block.set('prop:lockedBySelf', false);
             block.set('prop:rotate', 0);
-            block.set('prop:size', -1);
           }
           blocks.set(id, block);
           children.insert(index, [id]);
@@ -632,19 +624,6 @@ export function documentBlockUpdate(
           setRichText(block, 'prop:text', edit.runs);
         } else if (edit.type === 'replace_text' || edit.type === 'set_link') {
           editTextRange(block, edit);
-        } else if (
-          (edit.type === 'update_artifact' ||
-            edit.type === 'restore_artifact') &&
-          flavour === 'affine:artifact'
-        ) {
-          const versions = versionsOf(block);
-          const next =
-            edit.type === 'update_artifact'
-              ? edit.artifact
-              : versions[edit.version - 1];
-          if (!next) throw new Error('Artifact version not found.');
-          if (!isDeepStrictEqual(versions[versions.length - 1], next))
-            block.set('prop:versions', JSON.stringify([...versions, next]));
         } else if (
           edit.type === 'update_html' &&
           flavour === 'affine:code' &&

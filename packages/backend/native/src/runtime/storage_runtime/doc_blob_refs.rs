@@ -171,20 +171,7 @@ fn extract_refs(blob: Vec<u8>) -> RuntimeResult<Vec<ExtractedRef>> {
     let (Some(block_id), Some(flavour)) = (string_prop("sys:id"), string_prop("sys:flavour")) else {
       continue;
     };
-    let versions = if flavour == "affine:artifact" {
-      string_prop("prop:versions").and_then(|raw| serde_json::from_str::<Vec<serde_json::Value>>(raw).ok())
-    } else {
-      None
-    };
     let mut keys = BTreeSet::new();
-    if let Some(versions) = &versions {
-      for version in versions {
-        keys.extend(version["htmlId"].as_str());
-        if let Some(assets) = version["assets"].as_array() {
-          keys.extend(assets.iter().filter_map(|asset| asset["id"].as_str()));
-        }
-      }
-    }
     if matches!(flavour, "affine:image" | "affine:attachment") {
       keys.extend(string_prop("prop:sourceId"));
     }
@@ -223,27 +210,6 @@ mod tests {
   use y_octo::{Any, Doc, TextDeltaOp, TextInsert};
 
   use super::*;
-
-  #[test]
-  fn doc_blob_refs_include_all_artifact_versions() {
-    let doc = Doc::default();
-    let mut blocks = doc.get_or_create_map("blocks").unwrap();
-    let mut block = doc.create_map().unwrap();
-    block.insert("sys:id".into(), "artifact").unwrap();
-    block.insert("sys:flavour".into(), "affine:artifact").unwrap();
-    block
-      .insert(
-        "prop:versions".into(),
-        r#"[{"htmlId":"a","assets":[{"id":"b"}]},{"htmlId":"c","assets":[{"id":"b"}]}]"#,
-      )
-      .unwrap();
-    blocks.insert("artifact".into(), block).unwrap();
-    let refs = extract_refs(doc.encode_update_v1().unwrap()).unwrap();
-    assert_eq!(
-      refs.iter().map(|r| r.blob_key.as_str()).collect::<Vec<_>>(),
-      ["a", "b", "c"]
-    );
-  }
 
   #[test]
   fn doc_blob_refs_include_visible_inline_images_in_table_cells() {

@@ -1,7 +1,7 @@
 import { z } from 'zod/v4';
 
-import { artifact } from '../../../core/doc/artifact';
 import { workspaceTables } from '../../../core/doc/workspace-organization';
+import { mcpUploadFile } from './upload';
 
 const id = z.string().min(1).max(512);
 const revision = z.string().regex(/^\d{1,16}$/);
@@ -96,21 +96,6 @@ export const documentBlockEdits = z.strictObject({
           blockId: id,
           html,
         }),
-        z.strictObject({
-          type: z.literal('insert_artifact'),
-          afterBlockId: id.optional(),
-          artifact,
-        }),
-        z.strictObject({
-          type: z.literal('update_artifact'),
-          blockId: id,
-          artifact,
-        }),
-        z.strictObject({
-          type: z.literal('restore_artifact'),
-          blockId: id,
-          version: z.number().int().positive(),
-        }),
         z.strictObject({ type: z.literal('set_text'), blockId: id, runs }),
         z.strictObject({
           type: z.literal('replace_text'),
@@ -141,6 +126,25 @@ export const documentBlockEdits = z.strictObject({
           expectedText: z.string().min(1).max(200000),
           rows: z.array(z.array(runs).min(1).max(30)).min(1).max(100),
           moveChildrenToPreviousList: z.boolean().optional(),
+        }),
+        z.strictObject({
+          type: z.literal('remove_leaf'),
+          blockId: id,
+          expectedFlavour: id,
+        }),
+        z.strictObject({
+          type: z.literal('insert_attachment'),
+          afterBlockId: id.optional(),
+          file: z
+            .strictObject({
+              name: z.string().min(1).max(255),
+              size: z.number().int().positive(),
+              sha256: z.string().regex(/^[a-f0-9]{64}$/),
+            })
+            .refine(
+              file => mcpUploadFile.safeParse(file).success,
+              'Invalid attachment'
+            ),
         }),
         z.strictObject({
           type: z.literal('insert_image'),

@@ -8,7 +8,6 @@ import {
   projectDocSearchFromBinary,
   readAllDocIdsFromRootDoc,
 } from '../../native';
-import { artifactIndex } from '../doc/structured-edit';
 
 const DocVisibilitySchema = z.enum(['page', 'edgeless', 'both']);
 const DocBoundsSchema = z
@@ -191,23 +190,10 @@ export function parseDocToMarkdownFromDocSnapshot(
     docUrlPrefix
   );
 
-  const unknown = parsed.unknownBlocks ?? [];
-  const isArtifact = (key: string) => key.endsWith(':affine:artifact');
-  const artifacts = unknown.some(isArtifact) ? artifactIndex(docSnapshot) : [];
-  const suffix = artifacts
-    .map(({ blockId, title, version }) =>
-      JSON.stringify({
-        type: 'artifact',
-        title,
-        version,
-        ...(aiEditable ? { blockId } : {}),
-      })
-    )
-    .join('\n');
   return {
     title: parsed.title,
-    markdown: suffix ? parsed.markdown + '\n\n' + suffix : parsed.markdown,
+    markdown: parsed.markdown,
     knownUnsupportedBlocks: parsed.knownUnsupportedBlocks ?? [],
-    unknownBlocks: unknown.filter(key => !isArtifact(key)),
+    unknownBlocks: parsed.unknownBlocks ?? [],
   };
 }

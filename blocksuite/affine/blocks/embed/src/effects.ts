@@ -1,5 +1,3 @@
-import { ArtifactBlockComponent } from './artifact-block';
-import { ArtifactPreview } from './artifact-preview';
 import { EmbedFigmaBlockComponent } from './embed-figma-block';
 import { EmbedEdgelessBlockComponent } from './embed-figma-block/embed-edgeless-figma-block';
 import { EmbedGithubBlockComponent } from './embed-github-block';
@@ -20,8 +18,6 @@ import { EmbedYoutubeBlockComponent } from './embed-youtube-block';
 import { EmbedEdgelessYoutubeBlockComponent } from './embed-youtube-block/embed-edgeless-youtube-block';
 
 export function effects() {
-  customElements.define('affine-artifact', ArtifactBlockComponent);
-  customElements.define('affine-artifact-preview', ArtifactPreview);
   customElements.define(
     'affine-embed-edgeless-figma-block',
     EmbedEdgelessBlockComponent

@@ -133,13 +133,11 @@ export class McpUploadService {
     return { ...file, docId, url };
   }
 
-  async assertArtifactSources(workspaceId: string, ids: string[]) {
-    for (const key of new Set(ids)) {
-      const metadata = await this.storage.head(workspaceId, key);
-      if (!metadata?.contentLength || metadata.contentLength > maxUploadSize)
-        throw new BlobInvalid(
-          'Artifact file is not available in this workspace'
-        );
+  async assertAttachmentSources(workspaceId: string, files: UploadFile[]) {
+    for (const file of files) {
+      const metadata = await this.storage.head(workspaceId, file.sha256);
+      if (metadata?.contentLength !== file.size)
+        throw new BlobInvalid('Attachment not available in this workspace');
     }
   }
 

@@ -11,7 +11,6 @@ import {
 import { createDocWithMarkdown } from '../../../native';
 import { parseDocToMarkdownFromDocSnapshot } from '../../utils/blocksuite';
 import {
-  artifactIndex,
   documentBlockUpdate,
   emojiIconUpdate,
   readDocumentBlock,
@@ -390,99 +389,6 @@ test('emoji updates use the explorer icon record and leave other rows intact', t
   );
 });
 
-test('artifact updates and restores keep previous revisions across reloads', t => {
-  const { doc, noteChildren } = fixture();
-  t.teardown(() => doc.destroy());
-  const first = {
-    title: 'Network',
-    htmlId: 'a'.repeat(64),
-    assets: [{ name: 'scene.glb', id: 'b'.repeat(64) }],
-  };
-  const second = { ...first, htmlId: 'c'.repeat(64), assets: [] };
-  const snapshot = () => encodeStateAsUpdate(doc);
-  const result = documentBlockUpdate(snapshot(), [
-    { type: 'insert_artifact', artifact: first, afterBlockId: 'paragraph' },
-  ]);
-  applyUpdate(doc, result.update);
-  const [blockId] = result.inserted;
-  t.deepEqual(noteChildren.toArray(), ['paragraph', blockId, 'table']);
-  applyUpdate(
-    doc,
-    documentBlockUpdate(snapshot(), [
-      { type: 'update_artifact', blockId, artifact: second },
-    ]).update
-  );
-  applyUpdate(
-    doc,
-    documentBlockUpdate(snapshot(), [
-      { type: 'restore_artifact', blockId, version: 1 },
-    ]).update
-  );
-  t.deepEqual(readDocumentBlock(snapshot(), blockId), {
-    flavour: 'affine:artifact',
-    versions: [first, second, first],
-  });
-  t.deepEqual(artifactIndex(snapshot()), [
-    { blockId, title: 'Network', version: 3 },
-  ]);
-  t.throws(() =>
-    documentBlockUpdate(snapshot(), [
-      { type: 'restore_artifact', blockId, version: 4 },
-    ])
-  );
-  t.throws(() =>
-    documentBlockUpdate(snapshot(), [
-      { type: 'update_artifact', blockId: 'paragraph', artifact: second },
-    ])
-  );
-});
-
-test('a broken artifact stays indexed without blocking the rest of a document', t => {
-  const { doc, blocks } = fixture();
-  t.teardown(() => doc.destroy());
-  for (const versions of ['[]', '{', '[null]']) {
-    blocks.set(
-      'broken',
-      new YMap<unknown>([
-        ['sys:flavour', 'affine:artifact'],
-        ['prop:versions', versions],
-      ])
-    );
-    const snapshot = encodeStateAsUpdate(doc);
-    t.deepEqual(artifactIndex(snapshot), [
-      { blockId: 'broken', title: '', version: 0 },
-    ]);
-    t.like(readDocumentBlock(snapshot, 'paragraph'), {
-      flavour: 'affine:paragraph',
-    });
-    t.throws(() => readDocumentBlock(snapshot, 'broken'));
-  }
-});
-
-test('native Markdown reads retain the article and identify the artifact for MCP', t => {
-  const snapshot = createDocWithMarkdown('Page', 'Article', 'doc');
-  const { update, inserted } = documentBlockUpdate(snapshot, [
-    {
-      type: 'insert_artifact',
-      artifact: { title: 'Design', htmlId: 'a'.repeat(64), assets: [] },
-    },
-  ]);
-  const doc = new Doc();
-  t.teardown(() => doc.destroy());
-  applyUpdate(doc, snapshot);
-  applyUpdate(doc, update);
-  const result = parseDocToMarkdownFromDocSnapshot(
-    'workspace',
-    'doc',
-    encodeStateAsUpdate(doc),
-    true
-  );
-  t.true(result.markdown.includes('Article'));
-  t.true(result.markdown.includes(inserted[0]));
-  t.true(result.markdown.includes('Design'));
-  t.deepEqual(result.unknownBlocks, []);
-});
-
 test('HTML inserts use the built-in code preview and edits retain the block and surrounding content', t => {
   const { doc, blocks, noteChildren, paragraph } = fixture();
   t.teardown(() => doc.destroy());
@@ -552,4 +458,46 @@ test('native Markdown identifies the HTML preview block for subsequent MCP edits
   t.true(result.markdown.includes(inserted[0]));
   t.true(result.markdown.includes('<p>Design</p>'));
   t.deepEqual(result.unknownBlocks, []);
+});
+
+test('leaf replacement preserves surrounding blocks and keeps native attachments', t => {
+  const { doc, blocks, noteChildren } = fixture();
+  t.teardown(() => doc.destroy());
+  const leaf = blocks.get('paragraph') as YMap<unknown>;
+  const nested = new YArray<string>();
+  leaf.set('sys:children', nested);
+  const remove = {
+    type: 'remove_leaf',
+    blockId: 'paragraph',
+    expectedFlavour: 'affine:paragraph',
+  } as const;
+  const file = { name: '모델.glb', size: 123, sha256: 'a'.repeat(64) };
+  const snapshot = () => encodeStateAsUpdate(doc);
+  t.throws(() =>
+    documentBlockUpdate(snapshot(), [
+      { ...remove, expectedFlavour: 'affine:list' },
+    ])
+  );
+  nested.push(['child']);
+  t.throws(() => documentBlockUpdate(snapshot(), [remove]));
+  nested.delete(0);
+  const { update, inserted } = documentBlockUpdate(snapshot(), [
+    remove,
+    { type: 'insert_attachment', afterBlockId: 'table', file },
+    {
+      type: 'insert_attachment',
+      afterBlockId: 'table',
+      file: { ...file, name: 'Other.glb' },
+    },
+  ]);
+  applyUpdate(doc, update);
+  t.false(blocks.has('paragraph'));
+  t.deepEqual(noteChildren.toArray(), ['table', ...inserted]);
+  t.deepEqual(readDocumentBlock(snapshot(), inserted[0]), {
+    flavour: 'affine:attachment',
+    sourceId: file.sha256,
+    name: file.name,
+    size: file.size,
+  });
+  t.like(readDocumentBlock(snapshot(), inserted[1]), { name: 'Other.glb' });
 });

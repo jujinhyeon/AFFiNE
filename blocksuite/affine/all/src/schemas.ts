@@ -2,7 +2,6 @@
 import { DataViewBlockSchema } from '@blocksuite/affine-block-data-view';
 import { SurfaceBlockSchema } from '@blocksuite/affine-block-surface';
 import {
-  ArtifactBlockSchema,
   AttachmentBlockSchema,
   BookmarkBlockSchema,
   CalloutBlockSchema,
@@ -45,7 +44,6 @@ export const AffineSchemas: z.infer<typeof BlockSchema>[] = [
   DatabaseBlockSchema,
   SurfaceRefBlockSchema,
   DataViewBlockSchema,
-  ArtifactBlockSchema,
   AttachmentBlockSchema,
   EmbedYoutubeBlockSchema,
   EmbedFigmaBlockSchema,

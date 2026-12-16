@@ -2,8 +2,6 @@ import {
   type ViewExtensionContext,
   ViewExtensionProvider,
 } from '@blocksuite/affine-ext-loader';
-import { BlockViewExtension } from '@blocksuite/std';
-import { literal } from 'lit/static-html.js';
 
 import { effects } from './effects';
 import {
@@ -47,9 +45,6 @@ export class EmbedViewExtension extends ViewExtensionProvider {
 
   override setup(context: ViewExtensionContext) {
     super.setup(context);
-    context.register(
-      BlockViewExtension('affine:artifact', literal`affine-artifact`)
-    );
     context.register(EmbedFigmaViewExtensions);
     context.register(EmbedGithubViewExtensions);
     context.register(EmbedLoomViewExtensions);

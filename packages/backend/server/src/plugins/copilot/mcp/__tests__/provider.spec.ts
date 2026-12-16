@@ -13,8 +13,7 @@ type ConditionalWrite = (
 
 function createProvider(
   updateDocAtRevision?: ConditionalWrite,
-  writer: Record<string, unknown> = {},
-  uploads: Record<string, unknown> = {}
+  writer: Record<string, unknown> = {}
 ) {
   const doc = {
     title: 'Test',
@@ -45,7 +44,7 @@ function createProvider(
       ...writer,
     },
     {},
-    uploads,
+    {},
   ] as unknown as ConstructorParameters<typeof WorkspaceMcpProvider>;
   return new WorkspaceMcpProvider(...dependencies);
 }
@@ -130,43 +129,33 @@ test.serial(
     process.env.AFFINE_MCP_WRITE_ENABLED = 'true';
     let writes = 0;
     const templateFolders: unknown[] = [];
-    const artifactChecks: string[][] = [];
-    const provider = createProvider(
-      undefined,
-      {
-        updateDocBlocksAtRevision: async (...args: unknown[]) => {
-          writes++;
-          t.deepEqual(args.slice(0, 2), ['workspace', 'visible']);
-          t.is(args[4], '123');
-          return { success: false, currentRevision: '124' };
-        },
-        updateDocTemplateAtRevision: async (...args: unknown[]) => {
-          t.deepEqual(args.slice(0, 5), [
-            'workspace',
-            'visible',
-            true,
-            'member',
-            '0',
-          ]);
-          templateFolders.push(args[5]);
-          return { success: true, currentRevision: '125' };
-        },
-        getDocIcon: async (...args: unknown[]) => {
-          t.deepEqual(args, ['workspace', 'visible']);
-          return { icon: null, revision: '125' };
-        },
-        updateDocEmojiAtRevision: async (...args: unknown[]) => {
-          t.deepEqual(args, ['workspace', 'visible', '⚖️', 'member', '125']);
-          return { success: false, currentRevision: '126' };
-        },
+    const provider = createProvider(undefined, {
+      updateDocBlocksAtRevision: async (...args: unknown[]) => {
+        writes++;
+        t.deepEqual(args.slice(0, 2), ['workspace', 'visible']);
+        t.is(args[4], '123');
+        return { success: false, currentRevision: '124' };
       },
-      {
-        assertArtifactSources: async (space: string, ids: string[]) => {
-          t.is(space, 'workspace');
-          artifactChecks.push(ids);
-        },
-      }
-    );
+      updateDocTemplateAtRevision: async (...args: unknown[]) => {
+        t.deepEqual(args.slice(0, 5), [
+          'workspace',
+          'visible',
+          true,
+          'member',
+          '0',
+        ]);
+        templateFolders.push(args[5]);
+        return { success: true, currentRevision: '125' };
+      },
+      getDocIcon: async (...args: unknown[]) => {
+        t.deepEqual(args, ['workspace', 'visible']);
+        return { icon: null, revision: '125' };
+      },
+      updateDocEmojiAtRevision: async (...args: unknown[]) => {
+        t.deepEqual(args, ['workspace', 'visible', '⚖️', 'member', '125']);
+        return { success: false, currentRevision: '126' };
+      },
+    });
     const readOnly = await provider.for(
       'member',
       'workspace',
@@ -222,39 +211,6 @@ test.serial(
       currentRevision: '124',
     });
     t.is(writes, 1);
-    const asset = { name: 'scene.glb', id: 'b'.repeat(64) };
-    const artifact = {
-      title: 'Network',
-      htmlId: 'a'.repeat(64),
-      assets: [asset],
-    };
-    const insert = { type: 'insert_artifact', artifact };
-    const duplicate = {
-      ...insert,
-      artifact: { ...artifact, assets: [asset, asset] },
-    };
-    t.true(
-      (await block.execute({ ...target, edits: [duplicate] }, options)).isError
-    );
-    t.true(
-      (
-        await block.execute(
-          { ...target, docId: 'private', edits: [insert] },
-          options
-        )
-      ).isError
-    );
-    t.deepEqual(artifactChecks, []);
-    const artifactConflict = await block.execute(
-      { ...target, edits: [insert] },
-      options
-    );
-    t.is(
-      JSON.parse(artifactConflict.content[0]!.text).code,
-      'REVISION_CONFLICT'
-    );
-    t.deepEqual(artifactChecks, [[artifact.htmlId, asset.id]]);
-    t.is(writes, 2);
     const htmlEdit = { type: 'insert_html', html: '<p>Preview</p>' };
     for (const input of [
       { ...target, edits: [{ ...htmlEdit, html: '  ' }] },
@@ -262,7 +218,7 @@ test.serial(
     ]) {
       t.true((await block.execute(input, options)).isError);
     }
-    t.is(writes, 2);
+    t.is(writes, 1);
     const htmlConflict = await block.execute(
       {
         ...target,
@@ -274,8 +230,7 @@ test.serial(
       options
     );
     t.is(JSON.parse(htmlConflict.content[0]!.text).code, 'REVISION_CONFLICT');
-    t.is(writes, 3);
-    t.deepEqual(artifactChecks, [[artifact.htmlId, asset.id]]);
+    t.is(writes, 2);
     const result = await template.execute(
       {
         docId: 'visible',

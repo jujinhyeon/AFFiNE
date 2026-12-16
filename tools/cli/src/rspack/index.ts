@@ -328,6 +328,21 @@ export function createHTMLTargetConfig(
               // copy the shared public assets into dist
               from: new Package('@affine/core').join('public').value,
             },
+            ...[
+              'LICENSE',
+              'build/three.core.min.js',
+              'build/three.module.min.js',
+              'examples/jsm/controls/OrbitControls.js',
+              'examples/jsm/loaders/GLTFLoader.js',
+              'examples/jsm/utils/BufferGeometryUtils.js',
+            ].map(file => ({
+              from: path.resolve(
+                path.dirname(require.resolve('three')),
+                '..',
+                file
+              ),
+              to: 'static/three/' + file,
+            })),
           ],
         }),
       createSentryPlugin(),

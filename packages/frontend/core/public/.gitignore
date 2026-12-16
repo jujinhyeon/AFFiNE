@@ -2,3 +2,5 @@
 *.map
 
 plugins
+
+!static/glb.js

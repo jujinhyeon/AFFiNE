@@ -90,26 +90,10 @@ Codex와 Claude Code에서 `node tools/home-mcp/bridge.mjs <설정 파일>`을 �
 
 기본 미리보기는 `affine.run`에서 불러온 프레임에 HTML을 전달한다. 신뢰하는 HTML만 사용한다. 인증 정보와 비공개 자료는 넣지 않는다.
 
-## 첨부 파일을 사용하는 사용자 정의 아티팩트
+## 첨부 파일과 3D 미리보기
 
-`upload_file`로 UTF-8 HTML 파일과 장면, 이미지 등 필요한 파일을 각각 올린다. 응답의 `sha256`을 HTML의 `htmlId`와 첨부의 `id`에 넣는다. `read_document`에서 `includeBlockIds`와 `includeRevision`을 켜고 `update_document_blocks`에 최신 `baseRevision`을 전달한다.
+`insert_attachment`의 `file`에 업로드한 파일의 `name`, `size`, `sha256`을 넣는다. 서버에서 같은 워크스페이스의 파일 크기를 대조한다. `afterBlockId`를 생략하면 노트 끝에 추가한다. 노트 바로 아래에 있는 자식 없는 블록 하나를 삭제할 때는 `remove_leaf`에 `blockId`와 `expectedFlavour`를 지정한다.
 
-다음 예시는 `edits` 배열에 넣을 항목이다. ID는 업로드 결과로 바꾼다.
+GLB 파일은 기본 첨부 블록으로 보관한다. HTML 코드 블록에서 `location.replace`로 현재 프레임에 위키의 `/static/glb.html`을 연다. URL의 `#` 뒤에 `encodeURIComponent(JSON.stringify({workspace, initial, scenes}))` 값을 붙인다. `workspace`는 워크스페이스 ID이고 `initial`은 처음 표시할 장면의 인덱스다. 첫 장면의 인덱스는 0이다.
 
-```json
-{
-  "type": "insert_artifact",
-  "artifact": {
-    "title": "배선도",
-    "htmlId": "<HTML SHA-256>",
-    "assets": [{ "name": "room.glb", "id": "<GLB SHA-256>" }]
-  }
-}
-```
-
-- 문서 끝에 추가하려면 `afterBlockId`를 생략한다. 지정한 블록 뒤에 넣으려면 해당 ID를 사용한다.
-- HTML 안에서 `await window.artifact.file('room.glb')`로 Blob을 받는다. Three.js에서는 이 Blob의 `arrayBuffer()`를 `GLTFLoader.parseAsync`에 전달한다. 이미지에는 `<img data-asset="room.png">`를 쓸 수 있다. `window.artifact.url(name)`으로 만든 임시 URL은 사용 후 `URL.revokeObjectURL`로 해제한다.
-- 각 버전에 첨부를 최대 128개 등록한다. 첨부 이름에는 영문, 숫자, 밑줄, 하이픈과 첫 글자를 제외한 마침표를 사용한다. 파일이 없으면 `assets`에 빈 배열을 넣는다.
-- 미리보기는 스크립트를 실행한다. 신뢰하는 HTML만 등록한다. 외부 스크립트와 네트워크 요청은 제한하므로 필요한 라이브러리를 HTML에 번들로 넣는다. 인증 정보나 서명 URL은 HTML에 넣지 않는다.
-- `read_document_block`으로 버전을 읽는다. `update_artifact`에 `blockId`와 첨부 목록을 포함한 새 `artifact`를 전달한다. `restore_artifact`에 `blockId`와 1부터 시작하는 `version`을 넣으면 이전 내용을 최신 버전으로 복원한다. 현재 내용과 같으면 버전이 늘지 않는다.
-- 아티팩트를 보존하기 위해 해당 문서의 Markdown 전체 교체를 막는다. 본문도 `update_document_blocks`로 수정한다.
+각 장면에 `id`(GLB의 SHA-256), `name`, `matrix`(행 우선 카메라 월드 행렬 16개 값), `aspect`(가로와 세로의 비율), `fov`(도 단위 수직 시야각), `scale`(직교 카메라 크기, 원근 카메라는 0)을 넣는다. 선택한 장면을 열 때마다 위키에서 첨부 주소를 받는다. 서명된 URL은 저장하지 않는다.

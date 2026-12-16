@@ -12,7 +12,6 @@ import {
 } from '../../native';
 import { PgWorkspaceDocStorageAdapter } from './adapters/workspace';
 import {
-  artifactIndex,
   type DocumentBlockEdit,
   documentBlockUpdate,
   emojiIconUpdate,
@@ -33,11 +32,6 @@ import {
   type WorkspaceTable,
   workspaceTableDocId,
 } from './workspace-organization';
-
-function assertMarkdownWritable(snapshot: Uint8Array) {
-  if (artifactIndex(snapshot).length)
-    throw new Error('Use update_document_blocks to preserve HTML artifacts.');
-}
 
 export interface CreateDocResult {
   docId: string;
@@ -198,7 +192,6 @@ export class DocWriter {
           existingDoc.bin.byteOffset,
           existingDoc.bin.byteLength
         );
-    assertMarkdownWritable(existingBinary);
     const delta = updateDocWithMarkdown(existingBinary, markdown, docId);
 
     // Push only the delta changes
@@ -237,10 +230,7 @@ export class DocWriter {
       workspaceId,
       docId,
       revision,
-      current => {
-        assertMarkdownWritable(current);
-        return updateDocWithMarkdown(Buffer.from(current), markdown, docId);
-      },
+      current => updateDocWithMarkdown(Buffer.from(current), markdown, docId),
       editorId
     );
     if (!result.success) {
